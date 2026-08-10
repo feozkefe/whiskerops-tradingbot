@@ -15,9 +15,9 @@
             "XOM", "CVX", "CAT", "BA",
             "SPY", "QQQ"
         ],
-        "timeframe": "1Hour",
-        "lookback_days": 30,
-        "check_interval_seconds": 900,
+        "timeframe": "1Day",
+        "lookback_days": 400,
+        "check_interval_seconds": 3600,
         "max_llm_candidates": 5
     },
     "indicators": {
@@ -64,7 +64,7 @@
     "claude": {
         "api_key": "${ANTHROPIC_API_KEY}",
         "model": "claude-haiku-4-5-20251001",
-        "max_tokens": 512
+        "max_tokens": 1500
     },
     "sentiment": {
         "enabled": true,

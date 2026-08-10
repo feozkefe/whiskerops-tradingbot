@@ -21,6 +21,23 @@ except ImportError:
 
 logger = logging.getLogger("claw.agents")
 
+# Ayrık güven seviyelerinin sayısal karşılığı.
+# Modelden 0.0-1.0 arası ondalık istendiğinde neredeyse her seferinde aynı
+# değere (0.72) demir atıyordu — sahte hassasiyet. Ayrık seviyeler hem
+# modelin gerçekten ayırt edebildiği bir ölçek, hem de sabit bir sayıya
+# yapışması durumunda bunu fark etmek kolay.
+_CONFIDENCE_LEVELS = {"LOW": 0.30, "MEDIUM": 0.60, "HIGH": 0.85}
+
+
+def _confidence_to_float(value) -> float:
+    """LOW/MEDIUM/HIGH etiketini sayıya çevirir; sayı gelirse olduğu gibi kabul eder."""
+    if isinstance(value, str):
+        return _CONFIDENCE_LEVELS.get(value.strip().upper(), 0.30)
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except (TypeError, ValueError):
+        return 0.0
+
 
 # ─── Temel Analist Ajanı ──────────────────────────────────────────────
 
@@ -181,10 +198,15 @@ class FundManager:
         "5. Risk/reward — and remember short selling is disabled\n\n"
         "Set confidence honestly. Low confidence with HOLD is a perfectly good "
         "outcome; inventing conviction is not.\n\n"
+        "Confidence must be one of exactly three levels — do not invent decimals:\n"
+        "  LOW    = the data is thin, conflicting, or mostly missing\n"
+        "  MEDIUM = a reasonable case exists but with real counter-evidence\n"
+        "  HIGH   = multiple independent sources agree and the data is complete\n"
+        "Most real setups are LOW or MEDIUM. Reserve HIGH for genuine agreement.\n\n"
         "You MUST respond with this exact JSON structure:\n"
         "{\n"
         '  "decision": "BUY" or "SELL" or "HOLD",\n'
-        '  "confidence": 0.0-1.0,\n'
+        '  "confidence": "LOW" or "MEDIUM" or "HIGH",\n'
         '  "position_modifier": 0.5-1.0,\n'
         '  "reasoning": "2-3 sentence summary of your decision",\n'
         '  "bull_score": 0.0-1.0,\n'
@@ -200,23 +222,40 @@ class FundManager:
     def decide(self, symbol: str, debate_summary: str) -> dict:
         """Tüm verileri değerlendirip nihai kararı verir."""
         try:
+            # Asistan cevabını "{" ile ön-doldur: model JSON'u sürdürmek
+            # zorunda kalır. Formatı prompt'ta rica etmek yeterli olmadı —
+            # sistem prompt'u uzayınca model analiz talimatlarını izleyip
+            # çıktı formatını unutuyor ve 5000+ karakterlik düzyazı yazıyordu.
             message = self.client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
                 system=self.SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": f"Stock: {symbol}\n\n{debate_summary}"}],
+                messages=[
+                    {"role": "user", "content": f"Stock: {symbol}\n\n{debate_summary}"},
+                    {"role": "assistant", "content": "{"},
+                ],
             )
-            content = message.content[0].text
+            content = "{" + message.content[0].text
             start = content.find("{")
             end = content.rfind("}") + 1
             if start != -1 and end > start:
                 result = json.loads(content[start:end])
+                result["confidence"] = _confidence_to_float(result.get("confidence"))
                 emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "⚪"}.get(result.get("decision"), "⚪")
                 logger.info(
                     f"🎯 Fon Yöneticisi {symbol}: {emoji} {result.get('decision')} "
                     f"(güven: {result.get('confidence', 0):.0%}) — {result.get('reasoning', '')[:100]}"
                 )
                 return result
+
+            # JSON hiç bulunamadı — genelde cevabın max_tokens'a takılıp
+            # yarıda kesilmesi demek. Eskiden burada hiçbir log yoktu ve
+            # hata sessizce "güven %0 + HOLD" olarak görünüyordu.
+            logger.error(
+                f"❌ Fon Yöneticisi {symbol}: yanıtta geçerli JSON yok "
+                f"(stop_reason={getattr(message, 'stop_reason', '?')}, "
+                f"{len(content)} karakter). Yanıt sonu: ...{content[-120:]!r}"
+            )
         except Exception as e:
             logger.error(f"❌ Fon Yöneticisi hatası ({symbol}): {e}")
 

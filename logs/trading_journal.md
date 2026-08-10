@@ -99,3 +99,18 @@
 | 2026-08-10 17:45:26 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $27.02 | - |
 | 2026-08-10 17:45:26 | META | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $599.47 | - |
 | 2026-08-10 17:45:26 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $328.85 | - |
+| 2026-08-10 17:56:17 | V | SELL | ATLANDI | ℹ️ V için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $360.86 | - |
+| 2026-08-10 17:56:19 | GOOGL | SELL | ONAYLANDI | ✅ Risk kontrolü geçildi / 28 adet @ $353.81 = $9,906.54 / Bakiyenin %9.9'i / Sinyal: Skor: -0.35 (MODERATE). Oylar: SMA= | 28 | $353.81 | Pozisyon kapatıldı |
+| 2026-08-10 17:56:19 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $563.46 | - |
+| 2026-08-10 17:58:46 | JPM | BUY | ONAYLANDI | ✅ Risk kontrolü geçildi / 27 adet @ $358.62 = $9,682.74 / Bakiyenin %9.7'i / Sinyal: Skor: 0.65 (MODERATE). Oylar: SMA=1 | 21 | $358.62 | Order ID: eeb1188b... |
+| 2026-08-10 17:58:47 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.80 | - |
+| 2026-08-10 17:58:47 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $259.95 | - |
+| 2026-08-10 17:58:47 | AMZN | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $279.80 | - |
+| 2026-08-10 17:58:47 | ORCL | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $149.82 | - |
+| 2026-08-10 17:58:47 | NFLX | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $75.11 | - |
+| 2026-08-10 17:58:47 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1213.40 | - |
+| 2026-08-10 17:58:47 | MSFT | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $510.29 | - |
+| 2026-08-10 17:58:47 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $27.00 | - |
+| 2026-08-10 17:58:47 | META | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $599.82 | - |
+| 2026-08-10 17:58:47 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $330.86 | - |
+| 2026-08-10 17:58:47 | QCOM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $164.55 | - |

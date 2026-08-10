@@ -499,9 +499,40 @@ def main():
     parser.add_argument("--no-regime", action="store_true",
                         help="Piyasa rejimi filtresini devre dışı bırak")
     parser.add_argument("--benchmark", default="SPY")
+    # Sepet parametreleri: config'i değiştirmeden farklı vade profillerini
+    # aynı motorla karşılaştırabilmek için.
+    parser.add_argument("--stop", type=float, default=None,
+                        help="Stop-loss %% (varsayılan: config)")
+    parser.add_argument("--target", type=float, default=None,
+                        help="Take-profit %% (varsayılan: config)")
+    parser.add_argument("--max-positions", type=int, default=None,
+                        help="Aynı anda açık pozisyon sayısı (varsayılan: config)")
+    parser.add_argument("--symbols", default=None,
+                        help="Virgülle ayrılmış sembol listesi (varsayılan: config)")
+    parser.add_argument("--label", default=None, help="Çıktıda gösterilecek isim")
     args = parser.parse_args()
 
     config = load_config()
+
+    # CLI ile verilen sepet parametreleri config'i geçersiz kılar.
+    if args.stop is not None:
+        config["risk"]["stop_loss_pct"] = args.stop
+    if args.target is not None:
+        config["risk"]["take_profit_pct"] = args.target
+    if args.max_positions is not None:
+        config["risk"]["max_open_positions"] = args.max_positions
+    if args.symbols:
+        config["trading"]["symbols"] = [s.strip().upper() for s in args.symbols.split(",")]
+
+    if args.label:
+        print(f"\n### SEPET: {args.label} ###")
+    print(
+        f"    stop %{config['risk']['stop_loss_pct']} | "
+        f"hedef %{config['risk']['take_profit_pct']} | "
+        f"maks pozisyon {config['risk']['max_open_positions']} | "
+        f"{len(config['trading']['symbols'])} sembol"
+    )
+
     tester = Backtester(config, args)
 
     data = tester.load_data()
