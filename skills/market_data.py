@@ -33,6 +33,7 @@ class MarketDataFetcher:
         self.indicators_cfg = config["indicators"]
         self.trading_cfg = config["trading"]
         self.signal_weights_cfg = config.get("signal_weights", {})
+        self.market_regime_cfg = config.get("market_regime", {})
 
     # ─── Veri Çekme ────────────────────────────────────────────────────
 
@@ -435,6 +436,69 @@ class MarketDataFetcher:
         logger.info(f"{emoji} {symbol}: {signal} (Skor: {score:.2f} {strength}) @ ${price:.2f} — {reason}")
 
         return result
+
+    def get_market_regime(self) -> dict:
+        """
+        Genel piyasa trendini belirler: endeks uzun vadeli ortalamasının üstünde mi?
+
+        Bu tarz trend-takip eden long stratejiler düşüş rejiminde para kaybeder:
+        göstergeler alım sinyali üretmeye devam eder ama sinyaller çalışmaz.
+        Tek bir rejim filtresi, tek tek sinyalleri iyileştirmeye çalışmaktan
+        genelde daha etkilidir.
+
+        Returns:
+            {"ok": bool, "regime": "RISK_ON"/"RISK_OFF"/"UNKNOWN",
+             "symbol": str, "price": float, "sma": float, "reason": str}
+        """
+        cfg = self.market_regime_cfg
+        symbol = cfg.get("symbol", "SPY")
+        period = cfg.get("sma_period", 200)
+
+        unknown = {
+            "ok": True,           # veri yoksa işlemi engelleme
+            "regime": "UNKNOWN",
+            "symbol": symbol,
+            "price": 0.0,
+            "sma": 0.0,
+            "reason": "Rejim verisi alınamadı, filtre uygulanmadı.",
+        }
+
+        try:
+            # 200 günlük ortalama için ~400 takvim günü veri gerekir.
+            df = self.get_bars(symbol, timeframe="1Day", lookback_days=period * 2 + 60)
+        except Exception as e:
+            logger.warning(f"⚠️ Piyasa rejimi belirlenemedi ({symbol}): {e}")
+            return unknown
+
+        if df.empty or len(df) < period:
+            logger.warning(
+                f"⚠️ Piyasa rejimi için yeterli veri yok "
+                f"({len(df)} bar, {period} gerekli)."
+            )
+            return unknown
+
+        sma = float(df["close"].rolling(window=period).mean().iloc[-1])
+        price = float(df["close"].iloc[-1])
+        risk_on = price >= sma
+
+        regime = "RISK_ON" if risk_on else "RISK_OFF"
+        pct = (price / sma - 1) * 100 if sma else 0.0
+        reason = (
+            f"{symbol} ${price:.2f}, {period} günlük ortalama ${sma:.2f} "
+            f"({pct:+.1f}%) → {regime}"
+        )
+
+        emoji = "🟢" if risk_on else "🔴"
+        logger.info(f"{emoji} Piyasa rejimi: {reason}")
+
+        return {
+            "ok": risk_on or not cfg.get("block_buys_below_sma", True),
+            "regime": regime,
+            "symbol": symbol,
+            "price": price,
+            "sma": sma,
+            "reason": reason,
+        }
 
     def get_latest_price(self, symbol: str) -> float:
         """Bir sembolün son kapanış fiyatını döndürür."""

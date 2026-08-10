@@ -29,22 +29,40 @@ class FundamentalAnalyst:
 
     SYSTEM_PROMPT = (
         "You are a Fundamental Analyst at a professional investment firm. "
-        "Analyze the provided stock data and give a brief fundamental assessment. "
-        "Focus on: price trend, valuation relative to sector, momentum strength. "
+        "Assess the stock using ONLY the data provided in the message. "
+        "CRITICAL: if a figure is missing or marked 'n/a', say it is unavailable. "
+        "Never state a number that does not appear in the input, and never rely on "
+        "figures you remember from training — they are stale and likely wrong. "
+        "If the fundamental block is unavailable, lower your confidence accordingly "
+        "and say your view is technical-only.\n"
+        "Focus on: valuation versus growth, profitability trend, balance-sheet risk, "
+        "and whether analyst consensus agrees with the price trend. "
         "Be concise (max 150 words). Respond in JSON:\n"
         '{"assessment": "...", "outlook": "POSITIVE/NEGATIVE/NEUTRAL", '
         '"confidence": 0.0-1.0, "key_points": ["..."]}'
     )
 
-    def __init__(self, client, model: str, max_tokens: int):
+    def __init__(self, client, model: str, max_tokens: int, fundamentals=None):
         self.client = client
         self.model = model
         self.max_tokens = max_tokens
+        self.fundamentals = fundamentals
 
     def analyze(self, symbol: str, technical_data: dict) -> dict:
         """Temel analiz raporu üretir."""
+        price = technical_data.get("price", 0) or 0
+
+        # Gerçek temel veri bloğu. Bu blok olmadan ajan sadece teknik
+        # göstergeleri görüp "değerleme" yorumu yapmaya çalışıyordu.
+        if self.fundamentals is not None and self.fundamentals.is_enabled():
+            fundamental_block = self.fundamentals.build_context(symbol, price)
+        else:
+            fundamental_block = "Fundamental data unavailable."
+
         prompt = (
-            f"Stock: {symbol}\n"
+            f"Stock: {symbol}\n\n"
+            f"--- FUNDAMENTAL DATA ---\n{fundamental_block}\n\n"
+            f"--- TECHNICAL DATA ---\n"
             f"Current Price: ${technical_data.get('price', 0):.2f}\n"
             f"SMA20: {technical_data.get('sma_fast', 0):.2f}, SMA50: {technical_data.get('sma_slow', 0):.2f}\n"
             f"RSI: {technical_data.get('rsi', 0):.1f}\n"
@@ -85,24 +103,33 @@ class DebateAgent:
         self.max_tokens = max_tokens
         self.side = side  # "BULL" veya "BEAR"
 
+        # Her iki tarafa da ortak kural: argüman verilen veriye dayanmalı.
+        # Uydurulmuş rakam, tartışmayı bilgi değil retorik yarışına çeviriyor.
+        grounding = (
+            "Every claim you make must cite a specific figure from the DATA sections. "
+            "Do NOT introduce numbers, events, or company facts that are not in the input — "
+            "your training data is stale and fabricated figures poison the decision. "
+            "If the data does not support a strong case for your side, say so plainly and "
+            "set a LOW conviction. An honest weak argument is more useful than a "
+            "persuasive invented one.\n"
+            "Respond in JSON:\n"
+            '{"argument": "...", "key_points": ["..."], "conviction": 0.0-1.0}'
+        )
+
         if side == "BULL":
             self.system_prompt = (
                 "You are the BULL (bullish) analyst in an investment debate. "
-                "Your job is to argue FOR buying this stock. "
-                "Use the provided data to build the strongest possible case for buying. "
-                "Be persuasive but factual. If countering the Bear's arguments, address them directly. "
-                "Respond in JSON:\n"
-                '{"argument": "...", "key_points": ["..."], "conviction": 0.0-1.0}'
+                "You have been assigned the buy-side case. "
+                "Build the strongest case for buying that the data actually supports. "
+                "If countering the Bear's arguments, address them directly.\n" + grounding
             )
         else:
             self.system_prompt = (
                 "You are the BEAR (bearish) analyst in an investment debate. "
-                "Your job is to argue AGAINST buying this stock (or for selling). "
-                "Use the provided data to build the strongest possible case for caution. "
-                "Highlight risks, overvaluation, negative signals. "
-                "If countering the Bull's arguments, address them directly. "
-                "Respond in JSON:\n"
-                '{"argument": "...", "key_points": ["..."], "conviction": 0.0-1.0}'
+                "You have been assigned the caution/sell-side case. "
+                "Build the strongest case for caution that the data actually supports — "
+                "risks, stretched valuation, weak or conflicting signals. "
+                "If countering the Bull's arguments, address them directly.\n" + grounding
             )
 
     def argue(self, symbol: str, context: str, opponent_argument: str = None) -> dict:
@@ -139,13 +166,21 @@ class FundManager:
     """Tartışma sonuçlarını değerlendirip nihai kararı veren ajan."""
 
     SYSTEM_PROMPT = (
-        "You are the Fund Manager making the final investment decision. "
-        "You have received analysis from your team and a debate between Bull and Bear analysts. "
-        "Evaluate ALL evidence objectively. Consider:\n"
-        "1. Technical indicators strength and agreement\n"
-        "2. News sentiment and confidence\n"
-        "3. Quality of Bull vs Bear arguments\n"
-        "4. Risk/reward ratio\n\n"
+        "You are the Fund Manager making the final investment decision.\n\n"
+        "IMPORTANT — how to read the debate: the Bull and Bear analysts were "
+        "ASSIGNED their sides. They argue their position regardless of what the "
+        "data says, and their 'conviction' scores are role artifacts, not beliefs. "
+        "Do NOT reward whichever side wrote more persuasively. Instead, check each "
+        "claim against the DATA sections and discount any claim the data does not "
+        "support. If both sides are equally grounded, the honest answer is HOLD.\n\n"
+        "Weigh, in order:\n"
+        "1. Agreement among technical indicators (a 1-of-5 vote is weak evidence)\n"
+        "2. Fundamental data and analyst consensus, where available\n"
+        "3. News sentiment, discounted if headlines are generic market commentary\n"
+        "4. Portfolio context: existing exposure, slots used, today's P&L\n"
+        "5. Risk/reward — and remember short selling is disabled\n\n"
+        "Set confidence honestly. Low confidence with HOLD is a perfectly good "
+        "outcome; inventing conviction is not.\n\n"
         "You MUST respond with this exact JSON structure:\n"
         "{\n"
         '  "decision": "BUY" or "SELL" or "HOLD",\n'
@@ -200,8 +235,9 @@ class FundManager:
 class AgentOrchestrator:
     """TradingAgents ilhamıyla çoklu-ajan karar sistemini yönetir."""
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, fundamentals=None):
         self.config = config
+        self.fundamentals = fundamentals
         self.agents_cfg = config.get("agents", {})
         self.claude_cfg = config.get("claude", {})
         self.enabled = self.agents_cfg.get("enabled", False)
@@ -218,7 +254,7 @@ class AgentOrchestrator:
 
         if HAS_ANTHROPIC and api_key and self.enabled:
             client = anthropic.Anthropic(api_key=api_key)
-            self.fundamental = FundamentalAnalyst(client, model, max_tokens)
+            self.fundamental = FundamentalAnalyst(client, model, max_tokens, fundamentals)
             self.bull = DebateAgent(client, model, max_tokens, "BULL")
             self.bear = DebateAgent(client, model, max_tokens, "BEAR")
             self.fund_manager = FundManager(client, model, max_tokens)
@@ -259,6 +295,7 @@ class AgentOrchestrator:
         symbol: str,
         technical_data: dict,
         sentiment_data: dict,
+        portfolio_context: dict = None,
     ) -> dict:
         """
         Tam çoklu-ajan analizi çalıştırır.
@@ -277,10 +314,14 @@ class AgentOrchestrator:
             logger.info(f"⏭️ {symbol}: Sinyal {signal}, tartışma atlanıyor")
             return self._get_default_decision(signal)
 
-        # Cache kontrolü
+        # Cache kontrolü. Anahtar pozisyon durumunu da içerir: aynı sembol
+        # için "elimizde var" ve "elimizde yok" farklı kararlar gerektirir.
         now = datetime.utcnow()
-        if symbol in self._cache:
-            cache_entry = self._cache[symbol]
+        holds = bool(portfolio_context and portfolio_context.get("holds_symbol"))
+        cache_key = (symbol, holds)
+
+        if cache_key in self._cache:
+            cache_entry = self._cache[cache_key]
             age = now - cache_entry["timestamp"]
             if age < timedelta(minutes=self.cache_minutes):
                 logger.info(f"⚡ {symbol} ajan kararı cache'den alındı (yaş: {age.total_seconds():.0f}s)")
@@ -297,7 +338,9 @@ class AgentOrchestrator:
         fundamental_report = self.fundamental.analyze(symbol, technical_data)
 
         # Tüm analist verilerini derle
-        context = self._build_context(symbol, technical_data, sentiment_data, fundamental_report)
+        context = self._build_context(
+            symbol, technical_data, sentiment_data, fundamental_report, portfolio_context
+        )
 
         # ─── 2. Bull vs Bear Tartışması ──────────────────────
         debate_log = []
@@ -345,7 +388,7 @@ class AgentOrchestrator:
         decision["fundamental"] = fundamental_report
 
         # Cache'e kaydet
-        self._cache[symbol] = {"data": decision, "timestamp": now}
+        self._cache[cache_key] = {"data": decision, "timestamp": now}
 
         return decision
 
@@ -355,6 +398,7 @@ class AgentOrchestrator:
         technical: dict,
         sentiment: dict,
         fundamental: dict,
+        portfolio: dict = None,
     ) -> str:
         """Tüm analist verilerini tartışma için birleştirir."""
         lines = [
@@ -384,6 +428,38 @@ class AgentOrchestrator:
             f"Assessment: {fundamental.get('assessment', 'N/A')}",
             f"Key Points: {fundamental.get('key_points', [])}",
         ]
+
+        # Portföy durumu. Bu olmadan Fon Yöneticisi neyi yönettiğini bilmiyor:
+        # pozisyonda mı, kârda mı, portföy dolu mu — hiçbirini göremiyordu.
+        if portfolio:
+            lines += ["", "--- PORTFOLIO CONTEXT ---"]
+            if portfolio.get("holds_symbol"):
+                lines.append(
+                    f"We ALREADY HOLD {symbol}: {portfolio.get('qty', '?')} shares, "
+                    f"entry ${portfolio.get('avg_entry_price', 0):.2f}, "
+                    f"unrealised P&L ${portfolio.get('unrealized_pl', 0):+.2f} "
+                    f"({portfolio.get('unrealized_plpc', 0):+.2f}%)."
+                )
+            else:
+                lines.append(f"We do NOT currently hold {symbol}. This would open a new position.")
+
+            lines.append(
+                f"Open positions: {portfolio.get('open_positions', 0)}/"
+                f"{portfolio.get('max_positions', 0)} slots used."
+            )
+            lines.append(
+                f"Account equity ${portfolio.get('equity', 0):,.2f}, "
+                f"today's P&L ${portfolio.get('daily_pnl', 0):+,.2f}."
+            )
+            if portfolio.get("market_regime"):
+                lines.append(f"Market regime: {portfolio['market_regime']}.")
+            lines.append(
+                "Note: short selling is disabled, so a SELL decision only has effect "
+                "if we already hold the stock. If we do not hold it and you are not "
+                "convinced by the buy case, answer HOLD. Never answer BUY merely "
+                "because SELL would have no effect — that is not a reason to buy."
+            )
+
         return "\n".join(lines)
 
     def _build_debate_summary(
@@ -416,7 +492,8 @@ class AgentOrchestrator:
         return {
             "total_items": len(self._cache),
             "items": {
-                sym: f"{(now - entry['timestamp']).total_seconds() / 60:.1f} dk"
-                for sym, entry in self._cache.items()
+                f"{sym}{' (pozisyonda)' if holds else ''}":
+                    f"{(now - entry['timestamp']).total_seconds() / 60:.1f} dk"
+                for (sym, holds), entry in self._cache.items()
             },
         }

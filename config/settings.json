@@ -50,7 +50,21 @@
     "sentiment": {
         "enabled": true,
         "cache_minutes": 15,
-        "min_confidence": 0.5
+        "min_confidence": 0.5,
+        "max_headlines": 8,
+        "min_headline_relevance": true
+    },
+    "fundamentals": {
+        "enabled": true,
+        "earnings_blackout_days": 3,
+        "calendar_lookahead_days": 21,
+        "metrics_cache_hours": 12
+    },
+    "market_regime": {
+        "enabled": true,
+        "symbol": "SPY",
+        "sma_period": 200,
+        "block_buys_below_sma": true
     },
     "signal_weights": {
         "sma_crossover": 0.25,

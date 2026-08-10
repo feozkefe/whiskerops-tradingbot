@@ -40,6 +40,7 @@ from skills.risk_manager import RiskManager
 from skills.sentiment import SentimentAnalyzer
 from skills.agents import AgentOrchestrator
 from skills.notifier import TelegramNotifier
+from skills.fundamentals import FundamentalsProvider
 
 # ─── Logging Ayarları ──────────────────────────────────────────────────
 
@@ -150,6 +151,7 @@ def run_trading_cycle(
     agent_orchestrator: AgentOrchestrator,
     notifier: TelegramNotifier,
     config: dict,
+    fundamentals: FundamentalsProvider = None,
 ) -> dict:
     """
     Tek bir trading döngüsü çalıştırır.
@@ -206,6 +208,16 @@ def run_trading_cycle(
         positions = []
         summary["errors"].append(f"Positions: {e}")
 
+    # 3.5. Piyasa rejimi — düşüş rejiminde yeni long açılmaz.
+    # Döngü başına bir kez hesaplanır, tüm sembolleri ilgilendirir.
+    regime = {"ok": True, "regime": "DISABLED", "reason": "Rejim filtresi kapalı."}
+    if config.get("market_regime", {}).get("enabled", False):
+        regime = market_data.get_market_regime()
+    summary["regime"] = regime.get("regime")
+
+    if not regime["ok"]:
+        logger.warning(f"🔴 Piyasa rejimi olumsuz — yeni alım yapılmayacak. {regime['reason']}")
+
     # 4. Tüm sembolleri tara
     logger.info(f"🔍 Sembol taraması başlıyor... ({len(config['trading']['symbols'])} sembol)")
     signals = market_data.scan_all_symbols()
@@ -261,7 +273,22 @@ def run_trading_cycle(
 
         # 5.5 Çoklu-Ajan Karar Sistemi (aktifse, ve maliyet tavanına girdiyse)
         if sig["symbol"] in llm_symbols:
-            agent_decision = agent_orchestrator.run_analysis(sig["symbol"], sig, sent)
+            held = next((p for p in positions if p["symbol"] == sig["symbol"]), None)
+            portfolio_context = {
+                "holds_symbol": held is not None,
+                "qty": held.get("qty") if held else None,
+                "avg_entry_price": float(held.get("avg_entry_price") or 0) if held else 0.0,
+                "unrealized_pl": float(held.get("unrealized_pl") or 0) if held else 0.0,
+                "unrealized_plpc": float(held.get("unrealized_plpc") or 0) * 100 if held else 0.0,
+                "open_positions": len(positions),
+                "max_positions": config["risk"]["max_open_positions"],
+                "equity": equity,
+                "daily_pnl": risk_mgr.get_status()["daily_pnl"],
+                "market_regime": regime.get("regime"),
+            }
+            agent_decision = agent_orchestrator.run_analysis(
+                sig["symbol"], sig, sent, portfolio_context
+            )
         else:
             agent_decision = agent_orchestrator._get_default_decision(sig["signal"])
         sig["agent_decision"] = agent_decision
@@ -271,6 +298,21 @@ def run_trading_cycle(
             fm_decision = agent_decision["decision"]
             fm_confidence = agent_decision.get("confidence", 0)
             fm_reasoning = agent_decision.get("reasoning", "")
+
+            # GUARDRAIL: ajan katmanı bir risk filtresidir, sinyal üreticisi değil.
+            # Teknik katman BUY demediyse ajan yeni pozisyon AÇTIRAMAZ. Aksi halde
+            # tek bir halüsinasyon, düşüş sinyali veren bir hisseyi alıma çevirebilir
+            # (testte AMD teknik olarak -0.65 SELL iken ajan BUY'a çevirmişti).
+            # Ajan hâlâ veto edebilir (→ HOLD) ve pozisyonu küçültebilir.
+            if fm_decision == "BUY" and sig["signal"] != "BUY":
+                logger.warning(
+                    f"🛡️ {sig['symbol']}: Ajan {sig['signal']} → BUY çevirmek istedi, "
+                    f"engellendi. Teknik katman onaylamadan yeni pozisyon açılmaz. "
+                    f"HOLD'a düşürüldü."
+                )
+                fm_decision = "HOLD"
+                agent_decision["decision"] = "HOLD"
+                agent_decision["guardrail"] = f"{sig['signal']}→BUY yükseltmesi engellendi"
 
             # Fon Yöneticisi teknik sinyali override edebilir
             if fm_decision != sig["signal"]:
@@ -298,6 +340,32 @@ def run_trading_cycle(
                     reason=reason, qty=0, price=sig["price"],
                 )
                 summary["skipped"].append({"symbol": sig["symbol"], "signal": "BUY", "reason": reason})
+                continue
+
+        # 5.8. Alım öncesi sert filtreler. Yalnızca yeni alımları engeller —
+        # bir çıkış hiçbir zaman filtreye takılmamalı.
+        if sig["signal"] == "BUY":
+            blocked_reason = None
+
+            if not regime["ok"]:
+                blocked_reason = (
+                    f"🔴 Piyasa rejimi olumsuz. {regime['reason']} "
+                    f"Düşüş rejiminde yeni long açılmıyor."
+                )
+            elif fundamentals is not None:
+                in_blackout, earnings_reason = fundamentals.earnings_blackout(sig["symbol"])
+                if in_blackout:
+                    blocked_reason = earnings_reason
+
+            if blocked_reason:
+                logger.info(f"⛔ {sig['symbol']}: {blocked_reason}")
+                risk_mgr.log_decision(
+                    symbol=sig["symbol"], signal="BUY", decision="ATLANDI",
+                    reason=blocked_reason, qty=0, price=sig["price"],
+                )
+                summary["skipped"].append({
+                    "symbol": sig["symbol"], "signal": "BUY", "reason": blocked_reason,
+                })
                 continue
 
         # 6. Risk kontrolü
@@ -523,9 +591,16 @@ def main():
     executor = OrderExecutor(config)
     risk_mgr = RiskManager(config)
     sentiment_analyzer = SentimentAnalyzer(config)
-    agent_orchestrator = AgentOrchestrator(config)
+    fundamentals = FundamentalsProvider(config)
+    agent_orchestrator = AgentOrchestrator(config, fundamentals=fundamentals)
     notifier = TelegramNotifier(config)
 
+    if fundamentals.is_enabled():
+        count = fundamentals.refresh_earnings_calendar()
+        logger.info(
+            f"📅 Temel veri aktif (Finnhub) — bilanço takviminde {count} sembol, "
+            f"yasak penceresi {fundamentals.blackout_days} gün"
+        )
     if sentiment_analyzer.is_enabled():
         logger.info("🧠 Sentiment analizi aktif (Claude + Finnhub)")
     if agent_orchestrator.is_enabled():
@@ -544,7 +619,7 @@ def main():
     # Tek seferlik mod
     if args.once:
         logger.info("🔂 Tek seferlik mod — bir döngü çalıştırılacak")
-        summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config)
+        summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals)
         print(f"\n📋 Döngü Özeti: {json.dumps(summary, indent=2, default=str)}")
         return
 
@@ -557,7 +632,7 @@ def main():
 
     while _running:
         try:
-            summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config)
+            summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals)
 
             # Telegram döngü özeti
             notifier.notify_cycle_summary(summary)

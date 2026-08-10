@@ -30,6 +30,7 @@ class SentimentAnalyzer:
         
         self.enabled = self.sentiment_cfg.get("enabled", True)
         self.cache_minutes = self.sentiment_cfg.get("cache_minutes", 15)
+        self.max_headlines = self.sentiment_cfg.get("max_headlines", 8)
         
         self.claude_api_key = self.claude_cfg.get("api_key")
         self.finnhub_api_key = self.finnhub_cfg.get("api_key")
@@ -73,11 +74,27 @@ class SentimentAnalyzer:
             "source": "default"
         }
 
+    # Bu kalıpları taşıyan başlıklar şirket haberi değil genel piyasa özetidir.
+    # İçlerinde sembol geçse bile ("...Why AAPL, TSM, MU Are In Focus") o
+    # şirkete dair bilgi taşımazlar; sentiment'i piyasa gürültüsüne çevirirler.
+    _MARKET_NOISE = (
+        "futures", "premarket", "pre-market", "market wrap", "stocks to watch",
+        "movers", "market close", "closing bell", "opening bell", "dow jones",
+        "s&p 500", "nasdaq composite", "wall street", "market update",
+        "biggest movers", "in focus", "top stocks", "trending tickers",
+    )
+
     def _fetch_news(self, symbol: str) -> list:
-        """Finnhub REST API'den sembol için son haberleri çeker."""
+        """
+        Finnhub'dan sembol haberlerini çeker ve alakasızları eler.
+
+        Ham liste üç sorun içeriyor: genel piyasa özetleri, aynı haberin
+        farklı kaynaklardan tekrarı ve şirket adının hiç geçmediği kayıtlar.
+        Hepsi Claude'a gönderilen bağlamı seyreltiyordu.
+        """
         to_date = datetime.utcnow()
         from_date = to_date - timedelta(days=7)
-        
+
         url = "https://finnhub.io/api/v1/company-news"
         params = {
             "symbol": symbol,
@@ -85,15 +102,59 @@ class SentimentAnalyzer:
             "to": to_date.strftime("%Y-%m-%d"),
             "token": self.finnhub_api_key
         }
-        
+
         resp = requests.get(url, params=params, timeout=10)
         resp.raise_for_status()
-        
+
         news = resp.json()
         if not isinstance(news, list):
             return []
-            
-        return news[:10]
+
+        if not self.sentiment_cfg.get("min_headline_relevance", True):
+            return news[:self.max_headlines]
+
+        # En yeniden eskiye sırala
+        news = sorted(news, key=lambda n: n.get("datetime", 0), reverse=True)
+
+        filtered = []
+        seen_headlines = set()
+        skipped_noise = 0
+
+        for item in news:
+            headline = (item.get("headline") or "").strip()
+            if not headline:
+                continue
+
+            lowered = headline.lower()
+
+            # Tekrarları ele (aynı haber birden çok kaynakta)
+            fingerprint = lowered[:70]
+            if fingerprint in seen_headlines:
+                continue
+            seen_headlines.add(fingerprint)
+
+            # Genel piyasa özetlerini ele
+            if any(pattern in lowered for pattern in self._MARKET_NOISE):
+                skipped_noise += 1
+                continue
+
+            filtered.append(item)
+            if len(filtered) >= self.max_headlines:
+                break
+
+        if skipped_noise:
+            logger.info(
+                f"🧹 {symbol}: {skipped_noise} genel piyasa başlığı elendi, "
+                f"{len(filtered)} şirket haberi kaldı."
+            )
+
+        # Filtre her şeyi elediyse ham listeye düş — hiç haber yok demektense
+        # zayıf sinyal yine de bilgi taşır.
+        if not filtered:
+            logger.info(f"📰 {symbol}: alakalı haber kalmadı, ham listeye düşülüyor.")
+            return news[:self.max_headlines]
+
+        return filtered
 
     def _analyze_with_claude(self, symbol: str, news_items: list) -> dict:
         """Haberleri Claude'a gönderip duyarlılık analizi yaptırır."""
