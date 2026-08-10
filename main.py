@@ -208,6 +208,17 @@ def run_trading_cycle(
         positions = []
         summary["errors"].append(f"Positions: {e}")
 
+    # 3.2. Korumasız pozisyon var mı? Varsa stop/take-profit yeniden yazılır.
+    # Yeni pozisyon açmadan ÖNCE çalışır: eldeki sermayeyi korumak, yenisini
+    # riske atmaktan önce gelir.
+    try:
+        repaired = reconcile_position_protection(executor, positions, notifier)
+        if repaired:
+            summary["protection_repaired"] = repaired
+    except Exception as e:
+        logger.error(f"❌ Koruma mutabakatı başarısız: {e}")
+        summary["errors"].append(f"Protection: {e}")
+
     # 3.5. Piyasa rejimi — düşüş rejiminde yeni long açılmaz.
     # Döngü başına bir kez hesaplanır, tüm sembolleri ilgilendirir.
     regime = {"ok": True, "regime": "DISABLED", "reason": "Rejim filtresi kapalı."}
@@ -497,6 +508,60 @@ def run_trading_cycle(
     )
 
     return summary
+
+
+def reconcile_position_protection(executor, positions, notifier) -> list:
+    """
+    Koruma emri olmayan açık pozisyonlara OCO stop/take-profit yazar.
+
+    Bracket bacakları gün sonunda expire olduğu (veya herhangi bir sebeple
+    iptal olduğu) için pozisyonlar korumasız kalabiliyor. Bu adım her döngüde
+    çalışır ve boşluğu kapatır — sadece TIF'i GTC yapmaktan daha sağlam,
+    çünkü bacak nasıl düşerse düşsün kendini onarır.
+
+    Returns:
+        Yeniden korunan sembollerin listesi.
+    """
+    if not positions:
+        return []
+
+    try:
+        open_orders = executor.get_open_orders_by_symbol()
+    except Exception as e:
+        logger.error(f"❌ Açık emirler alınamadı, koruma kontrolü atlandı: {e}")
+        return []
+
+    repaired = []
+    for position in positions:
+        symbol = position.get("symbol")
+        qty = position.get("qty")
+
+        # Bu döngüde açtığımız pozisyonların bracket'i zaten var; onların
+        # sözlüğünde avg_entry_price olmaz, atla.
+        if not symbol or not position.get("avg_entry_price"):
+            continue
+
+        has_protection = any(
+            o.get("side") == "sell" for o in open_orders.get(symbol, [])
+        )
+        if has_protection:
+            continue
+
+        entry_price = float(position["avg_entry_price"])
+        logger.warning(
+            f"🛡️ {symbol}: açık pozisyonun koruma emri yok! "
+            f"({qty} adet @ ${entry_price:.2f}) — OCO yazılıyor."
+        )
+        try:
+            executor.submit_protective_oco(symbol, qty, entry_price)
+            repaired.append(symbol)
+        except Exception as e:
+            logger.error(f"❌ {symbol} koruma emri yazılamadı: {e}")
+
+    if repaired:
+        notifier.notify_protection_repaired(repaired)
+
+    return repaired
 
 
 def send_daily_summary(executor, risk_mgr, notifier):

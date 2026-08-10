@@ -26,6 +26,10 @@ class OrderExecutor:
             "Content-Type": "application/json",
         }
         self.risk_cfg = config["risk"]
+        # Koruma emirleri için varsayılan GTC: "day" ile stop/take-profit
+        # bacakları gün sonunda expire oluyor ve pozisyon gecelemeyi
+        # korumasız geçiriyordu.
+        self.protective_tif = self.risk_cfg.get("protective_time_in_force", "gtc")
 
     # ─── Hesap Bilgileri ───────────────────────────────────────────────
 
@@ -119,13 +123,76 @@ class OrderExecutor:
             stop_price = round(current_price * (1 + stop_loss_pct), 2)
             take_profit_price = round(current_price * (1 - take_profit_pct), 2)
 
+        url = f"{self.base_url}/orders"
+
+        def build(tif: str) -> dict:
+            return {
+                "symbol": symbol,
+                "qty": str(qty),
+                "side": side,
+                "type": "market",
+                "time_in_force": tif,
+                "order_class": "bracket",
+                "take_profit": {"limit_price": str(take_profit_price)},
+                "stop_loss": {"stop_price": str(stop_price)},
+            }
+
+        # Önce GTC dene: koruma bacakları gün sonunda ölmesin. Broker market
+        # emirde GTC kabul etmezse "day"e düş — bu durumda mutabakat adımı
+        # (ensure_position_protection) pozisyonu ertesi gün yeniden korur.
+        tif = self.protective_tif
+        resp = requests.post(url, headers=self.headers, json=build(tif), timeout=10)
+
+        if resp.status_code == 422 and tif != "day":
+            logger.warning(
+                f"⚠️ {symbol}: '{tif}' bracket emri reddedildi ({resp.text[:120]}), "
+                f"'day' ile tekrar deneniyor."
+            )
+            tif = "day"
+            resp = requests.post(url, headers=self.headers, json=build(tif), timeout=10)
+
+        resp.raise_for_status()
+        result = resp.json()
+
+        logger.info(
+            f"📊 Bracket Order gönderildi: {side.upper()} {qty}x {symbol} @ ~${current_price:.2f} | "
+            f"SL: ${stop_price:.2f} | TP: ${take_profit_price:.2f} | "
+            f"TIF: {tif} | Order ID: {result['id']}"
+        )
+        return result
+
+    def get_open_orders_by_symbol(self) -> dict:
+        """Açık emirleri sembole göre gruplar."""
+        grouped: dict[str, list] = {}
+        for order in self.get_orders(status="open"):
+            grouped.setdefault(order["symbol"], []).append(order)
+        return grouped
+
+    def submit_protective_oco(self, symbol: str, qty, reference_price: float) -> dict:
+        """
+        Açıkta kalmış bir pozisyon için OCO koruma emri yazar.
+
+        OCO = take-profit limit + stop-loss; biri dolunca diğeri iptal olur.
+        GTC olduğu için gün sonunda expire olmaz.
+
+        Args:
+            symbol: Hisse sembolü
+            qty: Korunacak adet (pozisyondaki miktar)
+            reference_price: SL/TP hesabında baz alınacak fiyat (giriş fiyatı)
+        """
+        stop_loss_pct = self.risk_cfg["stop_loss_pct"] / 100
+        take_profit_pct = self.risk_cfg["take_profit_pct"] / 100
+
+        stop_price = round(reference_price * (1 - stop_loss_pct), 2)
+        take_profit_price = round(reference_price * (1 + take_profit_pct), 2)
+
         order_data = {
             "symbol": symbol,
             "qty": str(qty),
-            "side": side,
-            "type": "market",
-            "time_in_force": "day",
-            "order_class": "bracket",
+            "side": "sell",
+            "type": "limit",
+            "time_in_force": "gtc",
+            "order_class": "oco",
             "take_profit": {"limit_price": str(take_profit_price)},
             "stop_loss": {"stop_price": str(stop_price)},
         }
@@ -136,9 +203,8 @@ class OrderExecutor:
         result = resp.json()
 
         logger.info(
-            f"📊 Bracket Order gönderildi: {side.upper()} {qty}x {symbol} @ ~${current_price:.2f} | "
-            f"SL: ${stop_price:.2f} | TP: ${take_profit_price:.2f} | "
-            f"Order ID: {result['id']}"
+            f"🛡️ Koruma emri yazıldı: {symbol} {qty} adet | "
+            f"SL: ${stop_price:.2f} | TP: ${take_profit_price:.2f} | Order ID: {result['id']}"
         )
         return result
 

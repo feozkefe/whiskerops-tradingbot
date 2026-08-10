@@ -38,7 +38,25 @@
         "stop_loss_pct": 3.0,
         "take_profit_pct": 6.0,
         "daily_loss_limit_pct": 5.0,
-        "max_open_positions": 5
+        "max_open_positions": 5,
+        "max_positions_per_sector": 2,
+        "protective_time_in_force": "gtc"
+    },
+    "sectors": {
+        "AAPL": "TECH", "MSFT": "TECH", "GOOGL": "TECH", "AMZN": "TECH",
+        "META": "TECH", "NVDA": "TECH", "TSLA": "TECH", "AVGO": "TECH",
+        "AMD": "TECH", "ORCL": "TECH", "CRM": "TECH", "ADBE": "TECH",
+        "CSCO": "TECH", "QCOM": "TECH", "INTC": "TECH", "NFLX": "TECH",
+        "JPM": "FINANCE", "BAC": "FINANCE", "WFC": "FINANCE", "GS": "FINANCE",
+        "V": "FINANCE", "MA": "FINANCE",
+        "UNH": "HEALTH", "JNJ": "HEALTH", "LLY": "HEALTH", "ABBV": "HEALTH",
+        "MRK": "HEALTH", "PFE": "HEALTH",
+        "WMT": "CONSUMER", "COST": "CONSUMER", "HD": "CONSUMER",
+        "MCD": "CONSUMER", "PG": "CONSUMER", "KO": "CONSUMER",
+        "PEP": "CONSUMER", "NKE": "CONSUMER", "DIS": "CONSUMER",
+        "XOM": "ENERGY", "CVX": "ENERGY",
+        "CAT": "INDUSTRIAL", "BA": "INDUSTRIAL",
+        "SPY": "INDEX", "QQQ": "INDEX"
     },
     "finnhub": {
         "api_key": "${FINNHUB_API_KEY}"

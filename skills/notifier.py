@@ -210,6 +210,15 @@ class TelegramNotifier:
                 f"   📝 {reasoning[:200]}"
             )
 
+    def notify_protection_repaired(self, symbols: list):
+        """Korumasız kalmış pozisyonlara yeniden stop/TP yazıldığında bildirim."""
+        self._send(
+            f"🛡️ <b>KORUMA EMRİ YENİLENDİ</b>\n\n"
+            f"Şu pozisyonların stop-loss/take-profit emri yoktu, yeniden yazıldı:\n"
+            f"   {', '.join(symbols)}\n\n"
+            f"<i>Bracket bacakları gün sonunda expire olmuştu.</i>"
+        )
+
     def notify_daily_limit_hit(self, equity: float, daily_pnl: float, limit_pct: float):
         """
         Günlük zarar limiti tetiklendiğinde bir kez bildirim gönderir.
@@ -279,6 +288,8 @@ class TelegramNotifier:
         """Uzun gerekçe metnini kısa bir gruplama etiketine indirger."""
         if "zaten açık pozisyon" in reason:
             return "Zaten pozisyonda"
+        if "sektöründe zaten" in reason:
+            return "Sektör limiti"
         if "Maksimum açık pozisyon" in reason:
             return "Pozisyon limiti dolu"
         if "short açılmaz" in reason:

@@ -43,6 +43,8 @@ class RiskManager:
         self.take_profit_pct = self.risk_cfg["take_profit_pct"] / 100
         self.daily_loss_limit_pct = self.risk_cfg["daily_loss_limit_pct"] / 100
         self.max_open_positions = self.risk_cfg["max_open_positions"]
+        self.max_per_sector = self.risk_cfg.get("max_positions_per_sector", 0)
+        self.sectors = config.get("sectors", {})
 
         # Günlük P&L takibi
         self._daily_pnl = 0.0
@@ -228,6 +230,26 @@ class RiskManager:
             logger.info(reason)
             self.log_decision(symbol, signal_type, "ATLANDI", reason, 0, price)
             return {"approved": False, "qty": 0, "reason": reason}
+
+        # 4.5. Sektör yoğunlaşma kontrolü.
+        # 5 farklı sembol tutmak, hepsi aynı sektörse çeşitlendirme değil —
+        # tek bir sektör haberi beş pozisyonu birden vurur.
+        if signal_type == "BUY" and self.max_per_sector > 0 and self.sectors:
+            sector = self.sectors.get(symbol)
+            if sector:
+                same_sector = [
+                    p["symbol"] for p in open_positions
+                    if self.sectors.get(p["symbol"]) == sector
+                ]
+                if len(same_sector) >= self.max_per_sector:
+                    reason = (
+                        f"⚠️ {sector} sektöründe zaten {len(same_sector)} pozisyon var "
+                        f"(limit {self.max_per_sector}): {', '.join(same_sector)}. "
+                        f"Yoğunlaşma riski, {symbol} alınmıyor."
+                    )
+                    logger.info(reason)
+                    self.log_decision(symbol, signal_type, "ATLANDI", reason, 0, price)
+                    return {"approved": False, "qty": 0, "reason": reason}
 
         # 5. SELL sinyali ama pozisyon yoksa
         if signal_type == "SELL" and symbol not in held_symbols:
