@@ -218,6 +218,17 @@ def run_trading_cycle(
     if not regime["ok"]:
         logger.warning(f"🔴 Piyasa rejimi olumsuz — yeni alım yapılmayacak. {regime['reason']}")
 
+    # 3.6. Günün ilk açık döngüsünde "piyasa açıldı" bildirimi.
+    # Notifier gün başına bir kez gönderir, bu yüzden her döngüde çağrılabilir
+    # ve bot gün ortasında yeniden başlatılsa da tekrar mesaj atmaz.
+    if notifier.notify_market_open(
+        equity=equity,
+        positions=positions,
+        regime=regime,
+        universe_size=len(config["trading"]["symbols"]),
+    ):
+        logger.info("🔔 Piyasa açılış bildirimi gönderildi.")
+
     # 4. Tüm sembolleri tara
     logger.info(f"🔍 Sembol taraması başlıyor... ({len(config['trading']['symbols'])} sembol)")
     signals = market_data.scan_all_symbols()

@@ -25,8 +25,21 @@ class RiskManager:
 
     def __init__(self, config: dict):
         self.risk_cfg = config["risk"]
-        self.max_risk_pct = self.risk_cfg["max_risk_per_trade_pct"] / 100
+
+        # risk_per_trade_pct: stop tetiklenirse kaybedilecek bakiye yüzdesi.
+        # max_position_pct: tek pozisyonun bakiyeye oranı için sert tavan.
+        # İkisi ayrı kavram: dar stop, risk sabitken pozisyonu büyütür — tavan
+        # olmadan tek işlem portföyün tamamını yutabilir.
+        self.risk_per_trade_pct = self.risk_cfg.get("risk_per_trade_pct", 0.5) / 100
+        self.max_position_pct = self.risk_cfg.get("max_position_pct", 10.0) / 100
         self.stop_loss_pct = self.risk_cfg["stop_loss_pct"] / 100
+
+        if "max_risk_per_trade_pct" in self.risk_cfg:
+            logger.warning(
+                "⚠️ config'deki 'max_risk_per_trade_pct' artık kullanılmıyor. "
+                "Yerine 'risk_per_trade_pct' (gerçek risk) ve 'max_position_pct' "
+                "(pozisyon tavanı) geçti."
+            )
         self.take_profit_pct = self.risk_cfg["take_profit_pct"] / 100
         self.daily_loss_limit_pct = self.risk_cfg["daily_loss_limit_pct"] / 100
         self.max_open_positions = self.risk_cfg["max_open_positions"]
@@ -98,35 +111,58 @@ class RiskManager:
 
     def calculate_position_size(self, equity: float, price: float) -> int:
         """
-        Risk kuralına göre alınacak hisse adedini hesaplar.
+        Risk bazlı pozisyon boyutu hesaplar.
 
-        Formül: max_qty = (bakiye × max_risk%) / fiyat
-        Sonuç en yakın tam sayıya aşağı yuvarlanır.
+        İki kısıtın küçüğü alınır:
+
+        1. Risk bazlı: stop tetiklendiğinde kaybedilecek tutar bakiyenin
+           risk_per_trade_pct'ini geçmesin.
+               pozisyon_değeri = (bakiye × risk%) / stop_mesafesi%
+        2. Yoğunlaşma tavanı: tek pozisyon bakiyenin max_position_pct'ini
+           geçmesin. Dar stop kullanıldığında (1) çok büyük çıkar, bu tavan
+           tek işlemin portföyü domine etmesini engeller.
 
         Args:
             equity: Mevcut portföy değeri
             price: Hisse fiyatı
 
         Returns:
-            Alınacak hisse adedi (minimum 1, veya 0 eğer bakiye yetersizse)
+            Alınacak hisse adedi (bakiye yetersizse 0)
         """
         if price <= 0:
             logger.error("❌ Fiyat 0 veya negatif, pozisyon açılamaz!")
             return 0
 
-        max_dollar_risk = equity * self.max_risk_pct
-        qty = math.floor(max_dollar_risk / price)
+        cap_value = equity * self.max_position_pct
+
+        if self.stop_loss_pct > 0:
+            risk_dollars = equity * self.risk_per_trade_pct
+            risk_based_value = risk_dollars / self.stop_loss_pct
+        else:
+            # Stop yoksa risk hesaplanamaz, sadece tavan uygulanır.
+            risk_based_value = cap_value
+
+        position_value = min(risk_based_value, cap_value)
+        binding = "risk" if risk_based_value <= cap_value else "tavan"
+
+        qty = math.floor(position_value / price)
 
         if qty <= 0:
             logger.warning(
-                f"⚠️ Yetersiz bakiye! Bakiye: ${equity:,.2f}, "
-                f"Risk limiti: ${max_dollar_risk:,.2f}, Fiyat: ${price:.2f}"
+                f"⚠️ Pozisyon açılamıyor! Bakiye: ${equity:,.2f}, "
+                f"hedef pozisyon: ${position_value:,.2f}, hisse fiyatı: ${price:.2f} "
+                f"(1 adet bile alınamıyor)"
             )
             return 0
 
+        actual_value = qty * price
+        actual_risk = actual_value * self.stop_loss_pct
+
         logger.info(
-            f"📐 Pozisyon boyutu: {qty} adet @ ${price:.2f} = "
-            f"${qty * price:,.2f} (bakiyenin %{(qty * price / equity * 100):.1f}'i)"
+            f"📐 Pozisyon: {qty} adet @ ${price:.2f} = ${actual_value:,.2f} "
+            f"(bakiyenin %{actual_value / equity * 100:.1f}'i, kısıt: {binding}) | "
+            f"stop tetiklenirse risk ${actual_risk:,.2f} "
+            f"(%{actual_risk / equity * 100:.2f})"
         )
         return qty
 

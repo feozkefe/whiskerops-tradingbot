@@ -33,9 +33,10 @@
         "bollinger_std": 2
     },
     "risk": {
-        "max_risk_per_trade_pct": 2.0,
-        "stop_loss_pct": 1.5,
-        "take_profit_pct": 3.0,
+        "risk_per_trade_pct": 0.5,
+        "max_position_pct": 10.0,
+        "stop_loss_pct": 3.0,
+        "take_profit_pct": 6.0,
         "daily_loss_limit_pct": 5.0,
         "max_open_positions": 5
     },

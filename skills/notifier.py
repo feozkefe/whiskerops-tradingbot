@@ -34,6 +34,7 @@ class TelegramNotifier:
         # Gün bazında tek sefer gönderilen bildirimler için işaretçiler
         self._daily_limit_notified = None
         self._daily_summary_sent = None
+        self._market_open_notified = None
 
         if self.enabled and self.token:
             self.api_url = self.BASE_URL.format(token=self.token)
@@ -108,6 +109,54 @@ class TelegramNotifier:
             "🐂🐻 Bull/Bear Tartışma Aktif\n"
             "━━━━━━━━━━━━━━━━━━━━━"
         )
+
+    def notify_market_open(self, equity: float, positions: list, regime: dict,
+                           universe_size: int) -> bool:
+        """
+        Piyasa açılışında günün ilk döngüsünde bir kez gönderilir.
+
+        Returns:
+            Bu çağrıda gönderildiyse True, bugün zaten gönderildiyse False.
+        """
+        today = datetime.now().strftime("%Y-%m-%d")
+        if self._market_open_notified == today:
+            return False
+        self._market_open_notified = today
+
+        regime_name = (regime or {}).get("regime", "UNKNOWN")
+        regime_emoji = {"RISK_ON": "🟢", "RISK_OFF": "🔴"}.get(regime_name, "⚪")
+        regime_line = (regime or {}).get("reason", "")
+
+        if positions:
+            pos_text = ""
+            total_pl = 0.0
+            for p in positions:
+                pl = float(p.get("unrealized_pl") or 0)
+                total_pl += pl
+                emoji = "🟢" if pl >= 0 else "🔴"
+                pos_text += (
+                    f"   {emoji} <b>{p.get('symbol')}</b> {p.get('qty')} adet "
+                    f"@ ${float(p.get('avg_entry_price') or 0):.2f} "
+                    f"→ ${pl:+.2f}\n"
+                )
+            pos_block = (
+                f"\n📦 <b>Açık Pozisyonlar ({len(positions)}):</b>\n{pos_text}"
+                f"   <i>Toplam açık K/Z: ${total_pl:+.2f}</i>\n"
+            )
+        else:
+            pos_block = "\n📦 <b>Açık pozisyon yok</b> — gün temiz başlıyor.\n"
+
+        self._send(
+            f"🔔 <b>PİYASA AÇILDI</b>\n"
+            f"📅 {datetime.now().strftime('%d.%m.%Y %H:%M')}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"💰 Bakiye: <b>${equity:,.2f}</b>\n"
+            f"🔍 Takip: {universe_size} hisse\n"
+            f"{regime_emoji} Rejim: <b>{regime_name}</b>\n"
+            f"   <i>{regime_line}</i>\n"
+            f"{pos_block}"
+        )
+        return True
 
     def notify_order(self, symbol: str, side: str, qty: int, price: float,
                      order_id: str, sentiment: str = "", agent_decision: dict = None):
@@ -256,20 +305,45 @@ class TelegramNotifier:
         self._daily_summary_sent = today
 
         pnl_emoji = "📈" if daily_pnl >= 0 else "📉"
+        pnl_pct = (daily_pnl / (equity - daily_pnl) * 100) if (equity - daily_pnl) else 0.0
+
+        ranked = sorted(
+            positions,
+            key=lambda p: float(p.get("unrealized_pl") or 0),
+            reverse=True,
+        )
+
         pos_text = ""
-        for p in positions[:10]:
-            sym = p.get("symbol", "?")
-            pnl = float(p.get("unrealized_pl", 0))
-            emoji = "🟢" if pnl >= 0 else "🔴"
-            pos_text += f"   {emoji} {sym}: ${pnl:+.2f}\n"
+        open_pl = 0.0
+        for p in ranked[:10]:
+            pl = float(p.get("unrealized_pl") or 0)
+            open_pl += pl
+            emoji = "🟢" if pl >= 0 else "🔴"
+            pos_text += (
+                f"   {emoji} <b>{p.get('symbol')}</b> {p.get('qty')} adet → ${pl:+.2f}\n"
+            )
+
+        highlight = ""
+        if len(ranked) >= 2:
+            best, worst = ranked[0], ranked[-1]
+            highlight = (
+                f"\n🏆 En iyi: {best.get('symbol')} "
+                f"${float(best.get('unrealized_pl') or 0):+.2f}\n"
+                f"🥀 En kötü: {worst.get('symbol')} "
+                f"${float(worst.get('unrealized_pl') or 0):+.2f}\n"
+            )
 
         self._send(
-            f"📊 <b>GÜNLÜK RAPOR</b>\n\n"
-            f"💰 Bakiye: ${equity:,.2f}\n"
-            f"{pnl_emoji} Günlük P&L: ${daily_pnl:+.2f}\n"
-            f"📦 Açık Pozisyon: {len(positions)}\n"
-            f"🔄 Bugünkü İşlem: {trades_today}\n\n"
-            f"<b>Pozisyonlar:</b>\n{pos_text or '   (yok)'}"
+            f"🌙 <b>GÜN SONU RAPORU</b>\n"
+            f"📅 {datetime.now().strftime('%d.%m.%Y')}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"💰 Bakiye: <b>${equity:,.2f}</b>\n"
+            f"{pnl_emoji} Günlük P&L: <b>${daily_pnl:+.2f}</b> ({pnl_pct:+.2f}%)\n"
+            f"🔄 Bugünkü işlem: {trades_today}\n"
+            f"📦 Açık pozisyon: {len(positions)}\n"
+            f"{highlight}"
+            f"\n<b>Portföy:</b>\n{pos_text or '   (açık pozisyon yok)'}"
+            f"\n<i>Açık pozisyonların toplam K/Z'si: ${open_pl:+.2f}</i>"
         )
         return True
 
