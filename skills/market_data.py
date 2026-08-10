@@ -311,8 +311,17 @@ class MarketDataFetcher:
                 f"göstergeler için yeterli bar yok ({len(df)} bar var, "
                 f"en az {self.indicators_cfg.get('sma_slow', 50)} gerekli)"
             )
-        latest = ready.iloc[-1]
 
+        return self.score_row(symbol, ready.iloc[-1])
+
+    def score_row(self, symbol: str, latest) -> dict:
+        """
+        Gösterge değerleri hesaplanmış TEK bir bar satırından sinyal üretir.
+
+        get_signals bunu son bar için çağırır; backtest her tarihsel bar için
+        çağırır. Skorlama mantığı tek yerde durduğu için backtest gerçekten
+        canlı stratejiyi test eder — yeniden implementasyon değil.
+        """
         price = float(latest["close"])
         sma_fast_val = float(latest["sma_fast"])
         sma_slow_val = float(latest["sma_slow"])
@@ -429,7 +438,11 @@ class MarketDataFetcher:
             },
             "vwap": vwap_val,
             "reason": reason,
-            "timestamp": str(latest["timestamp"]),
+            # Satır bir DataFrame'den geliyorsa timestamp sütundur; timestamp'e
+            # göre indekslenmiş bir DataFrame'den geliyorsa satırın adıdır.
+            "timestamp": str(
+                latest["timestamp"] if "timestamp" in latest.index else latest.name
+            ),
         }
 
         emoji = {"BUY": "🟢", "SELL": "🔴", "HOLD": "⚪"}.get(signal, "⚪")

@@ -23,7 +23,10 @@ JOURNAL_PATH = os.path.join(PROJECT_ROOT, "logs", "trading_journal.md")
 class RiskManager:
     """Pozisyon boyutu, günlük zarar limiti ve işlem günlüğü yönetimi."""
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, journal: bool = True):
+        # journal=False: backtest gerçek risk kurallarını kullanır ama
+        # canlı işlem günlüğüne yazmaz.
+        self.journal_enabled = journal
         self.risk_cfg = config["risk"]
 
         # risk_per_trade_pct: stop tetiklenirse kaybedilecek bakiye yüzdesi.
@@ -299,6 +302,9 @@ class RiskManager:
             price: Hisse fiyatı
             result: İşlem sonucu (henüz bilinmiyorsa "-")
         """
+        if not self.journal_enabled:
+            return
+
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         # Özel karakterleri temizle (Markdown tablo bozulmasın)
         clean_reason = reason.replace("|", "/").replace("\n", " ")[:120]
