@@ -104,6 +104,7 @@ class MarketDataFetcher:
         symbols: list[str],
         timeframe: str = None,
         lookback_days: int = None,
+        end_date: str = None,
     ) -> dict[str, pd.DataFrame]:
         """
         Birden fazla sembolün bar verisini tek uç noktadan toplu çeker.
@@ -125,8 +126,12 @@ class MarketDataFetcher:
         timeframe = timeframe or self.trading_cfg["timeframe"]
         lookback_days = lookback_days or self.trading_cfg["lookback_days"]
 
-        # Ücretsiz planda son 15 dk verisi kısıtlı — 20 dk geriye çekiyoruz
-        end = datetime.utcnow() - timedelta(minutes=20)
+        # Ücretsiz planda son 15 dk verisi kısıtlı — 20 dk geriye çekiyoruz.
+        # end_date verilirse pencere oraya kaydırılır (geçmiş dönem testleri).
+        if end_date:
+            end = datetime.strptime(end_date, "%Y-%m-%d")
+        else:
+            end = datetime.utcnow() - timedelta(minutes=20)
         start = end - timedelta(days=lookback_days)
 
         url = f"{self.data_url}/stocks/bars"
@@ -269,6 +274,12 @@ class MarketDataFetcher:
         
         df["vwap"] = self.calculate_vwap(df)
 
+        # Uzun vadeli trend ortalaması. dropna zorunlu sütunlarına DAHİL
+        # DEĞİL: yeterli bar yoksa NaN kalır ve filtre uygulanmaz, sinyal
+        # üretimi tamamen durmaz.
+        trend_period = self.indicators_cfg.get("trend_sma_period", 200)
+        df["sma_trend"] = df["close"].rolling(window=trend_period, min_periods=trend_period).mean()
+
         return df
 
     # ─── Sinyal Üretimi ────────────────────────────────────────────────
@@ -394,12 +405,28 @@ class MarketDataFetcher:
         # Final Skor Hesabı
         score = sum(votes[ind] * weights.get(ind, 0) for ind in votes)
 
-        if score > 0.3:
+        threshold = self.indicators_cfg.get("signal_threshold", 0.3)
+
+        if score > threshold:
             signal = "BUY"
-        elif score < -0.3:
+        elif score < -threshold:
             signal = "SELL"
         else:
             signal = "HOLD"
+
+        # Hisse bazında trend filtresi: kendi uzun vadeli ortalamasının
+        # altındaki bir hissede alım sinyali bastırılır. Endeks seviyesinde
+        # aynı fikir (rejim filtresi) ölçülebilir fayda vermişti.
+        trend_blocked = False
+        sma_trend = latest.get("sma_trend") if hasattr(latest, "get") else latest["sma_trend"]
+        if (
+            self.indicators_cfg.get("trend_filter", False)
+            and signal == "BUY"
+            and sma_trend == sma_trend  # NaN değilse
+            and price < float(sma_trend)
+        ):
+            signal = "HOLD"
+            trend_blocked = True
 
         abs_score = abs(score)
         if abs_score > 0.7:
@@ -414,6 +441,8 @@ class MarketDataFetcher:
             f"Oylar: SMA={votes['sma_crossover']}, RSI={votes['rsi']}, "
             f"MACD={votes['macd']}, BB={votes['bollinger']}, VWAP={votes['vwap']}"
         )
+        if trend_blocked:
+            reason += " | 📉 Trend filtresi: hisse uzun vadeli ortalamasının altında, alım bastırıldı"
 
         result = {
             "symbol": symbol,

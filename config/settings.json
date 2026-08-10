@@ -30,7 +30,10 @@
         "macd_slow": 26,
         "macd_signal": 9,
         "bollinger_period": 20,
-        "bollinger_std": 2
+        "bollinger_std": 2,
+        "signal_threshold": 0.3,
+        "trend_sma_period": 200,
+        "trend_filter": false
     },
     "risk": {
         "risk_per_trade_pct": 0.5,
@@ -95,6 +98,8 @@
     },
     "agents": {
         "enabled": true,
+        "mode": "single",
+        "judge_model": "claude-sonnet-5",
         "debate_rounds": 2,
         "cache_minutes": 30,
         "only_actionable": true

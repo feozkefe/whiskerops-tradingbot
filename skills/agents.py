@@ -269,6 +269,156 @@ class FundManager:
         }
 
 
+# ─── Tek Çağrılık Kapı Bekçisi ────────────────────────────────────────
+
+class SingleCallJudge:
+    """
+    Tüm kanıtı tek çağrıda değerlendiren sade karar katmanı.
+
+    Bull/Bear tartışması sisteme bilgi eklemiyordu — altı ajan da aynı
+    veriyi görüp aynı şeyi farklı kelimelerle yazıyordu. Bu sınıf aynı
+    veriyi tek çağrıda değerlendirir: %98 daha ucuz, bilgi kaybı yok.
+
+    Rolü bir KAPI BEKÇİSİ: yeni pozisyon açmadan önce "haberlerde veya
+    temel verilerde bunu engelleyecek bir şey var mı" diye bakar.
+    Alım üretemez, sadece geçirir veya veto eder.
+    """
+
+    SYSTEM_PROMPT = (
+        "You are the risk gatekeeper for a systematic trading bot. A technical "
+        "model has already produced a BUY signal for this stock. Your ONLY job is "
+        "to decide whether anything in the news or fundamentals should STOP this "
+        "trade.\n\n"
+        "You are not asked to find reasons to buy — the buy case is already made. "
+        "You are the last check for things a price model cannot see: litigation, "
+        "regulatory action, accounting problems, guidance cuts, executive exits, "
+        "merger or delisting risk, or fundamentals that flatly contradict the setup.\n\n"
+        "Judge ONLY on the data provided. Never use figures or events you remember "
+        "from training — they are stale. If the news is routine market commentary "
+        "or there is nothing material, the correct answer is PROCEED.\n\n"
+        "Default to PROCEED. Veto only for something concrete and material that you "
+        "can point to in the input. Vetoing on vague unease is a false positive and "
+        "costs real money in missed trades.\n\n"
+        "Confidence must be exactly LOW, MEDIUM or HIGH.\n\n"
+        "Respond with ONLY this JSON:\n"
+        "{\n"
+        '  "decision": "PROCEED" or "VETO",\n'
+        '  "confidence": "LOW" or "MEDIUM" or "HIGH",\n'
+        '  "position_modifier": 0.5-1.0,\n'
+        '  "reason": "one sentence, cite the specific data point"\n'
+        "}"
+    )
+
+    def __init__(self, client, model: str, max_tokens: int):
+        self.client = client
+        self.model = model
+        self.max_tokens = max_tokens
+        # Her model asistan ön-doldurmayı desteklemiyor (Sonnet 5 etmiyor).
+        # İlk 400 hatasında kapatılır ve bir daha denenmez.
+        self._prefill_supported = True
+
+    def _create(self, prompt: str):
+        """JSON çıktısını ön-doldurmayla zorlar; model desteklemiyorsa düşer."""
+        messages = [{"role": "user", "content": prompt}]
+        if self._prefill_supported:
+            messages.append({"role": "assistant", "content": "{"})
+
+        try:
+            message = self.client.messages.create(
+                model=self.model, max_tokens=self.max_tokens,
+                system=self.SYSTEM_PROMPT, messages=messages,
+            )
+            text = message.content[0].text
+            return message, ("{" + text) if self._prefill_supported else text
+        except Exception as e:
+            if self._prefill_supported and "prefill" in str(e).lower():
+                logger.info(
+                    f"ℹ️ {self.model} ön-doldurmayı desteklemiyor, "
+                    f"bundan sonra ön-doldurmasız çağrılacak."
+                )
+                self._prefill_supported = False
+                return self._create(prompt)
+            raise
+
+    def evaluate(self, symbol: str, technical: dict, fundamental_text: str,
+                 news_items: list, portfolio_context: dict = None) -> dict:
+        """Tek çağrıda geçir/veto kararı üretir."""
+        news_block = "No recent company news available."
+        if news_items:
+            news_block = "\n".join(
+                f"- {item.get('headline', '')}" for item in news_items[:8]
+            )
+
+        votes = technical.get("indicator_votes", {})
+        portfolio_block = ""
+        if portfolio_context:
+            portfolio_block = (
+                f"\n--- PORTFOLIO ---\n"
+                f"Open positions: {portfolio_context.get('open_positions', 0)}/"
+                f"{portfolio_context.get('max_positions', 0)}. "
+                f"Market regime: {portfolio_context.get('market_regime', 'UNKNOWN')}.\n"
+            )
+
+        prompt = (
+            f"Stock: {symbol}\n"
+            f"Proposed action: BUY at ${technical.get('price', 0):.2f}\n\n"
+            f"--- TECHNICAL SIGNAL ---\n"
+            f"Score {technical.get('score', 0):+.2f} ({technical.get('strength', 'N/A')}), "
+            f"indicator votes: {votes}\n"
+            f"RSI {technical.get('rsi', 0):.1f}, "
+            f"SMA20 {technical.get('sma_fast', 0):.2f} vs SMA50 {technical.get('sma_slow', 0):.2f}\n\n"
+            f"--- FUNDAMENTALS ---\n{fundamental_text}\n\n"
+            f"--- RECENT NEWS HEADLINES ---\n{news_block}\n"
+            f"{portfolio_block}"
+        )
+
+        try:
+            message, content = self._create(prompt)
+            start, end = content.find("{"), content.rfind("}") + 1
+
+            if start != -1 and end > start:
+                result = json.loads(content[start:end])
+                verdict = str(result.get("decision", "PROCEED")).upper()
+                confidence = _confidence_to_float(result.get("confidence"))
+                reason = result.get("reason", "")
+
+                emoji = "🛑" if verdict == "VETO" else "✅"
+                logger.info(
+                    f"{emoji} Kapı bekçisi {symbol}: {verdict} "
+                    f"(güven: {confidence:.0%}) — {reason[:110]}"
+                )
+
+                return {
+                    "decision": "HOLD" if verdict == "VETO" else "BUY",
+                    "confidence": confidence,
+                    "position_modifier": float(result.get("position_modifier", 1.0) or 1.0),
+                    "reasoning": reason,
+                    "bull_score": 0.0,
+                    "bear_score": 0.0,
+                    "debate_log": [],
+                    "source": "agents",
+                    "mode": "single",
+                }
+
+            logger.error(
+                f"❌ Kapı bekçisi {symbol}: yanıtta JSON yok "
+                f"(stop_reason={getattr(message, 'stop_reason', '?')})"
+            )
+        except Exception as e:
+            logger.error(f"❌ Kapı bekçisi hatası ({symbol}): {e}")
+
+        # Hata durumunda işlemi ENGELLEME: teknik sinyal zaten onaylanmış,
+        # LLM'in çökmesi iyi bir işlemi kaçırmak için gerekçe değil.
+        return {
+            "decision": "BUY",
+            "confidence": 0.0,
+            "position_modifier": 1.0,
+            "reasoning": "Kapı bekçisi yanıt veremedi, teknik sinyal korundu",
+            "bull_score": 0.0, "bear_score": 0.0, "debate_log": [],
+            "source": "default", "mode": "single",
+        }
+
+
 # ─── Ana Orkestratör ──────────────────────────────────────────────────
 
 class AgentOrchestrator:
@@ -291,8 +441,14 @@ class AgentOrchestrator:
         model = self.claude_cfg.get("model", "claude-haiku-4-5-20251001")
         max_tokens = self.claude_cfg.get("max_tokens", 512)
 
+        # mode="single": tek çağrılık kapı bekçisi (varsayılan, ~$0.5-1.6/ay)
+        # mode="debate": Bull/Bear tartışması (6 çağrı, ~$25/ay)
+        self.mode = self.agents_cfg.get("mode", "single")
+        judge_model = self.agents_cfg.get("judge_model") or model
+
         if HAS_ANTHROPIC and api_key and self.enabled:
             client = anthropic.Anthropic(api_key=api_key)
+            self.judge = SingleCallJudge(client, judge_model, max_tokens)
             self.fundamental = FundamentalAnalyst(client, model, max_tokens, fundamentals)
             self.bull = DebateAgent(client, model, max_tokens, "BULL")
             self.bear = DebateAgent(client, model, max_tokens, "BEAR")
@@ -300,6 +456,7 @@ class AgentOrchestrator:
             logger.info("🏛️ Çoklu-ajan sistemi başlatıldı (Temel + Bull/Bear + Fon Yöneticisi)")
         else:
             self.fundamental = None
+            self.judge = None
             if not self.enabled:
                 logger.info("ℹ️ Çoklu-ajan sistemi devre dışı")
             elif not HAS_ANTHROPIC:
@@ -335,6 +492,7 @@ class AgentOrchestrator:
         technical_data: dict,
         sentiment_data: dict,
         portfolio_context: dict = None,
+        news_items: list = None,
     ) -> dict:
         """
         Tam çoklu-ajan analizi çalıştırır.
@@ -365,6 +523,25 @@ class AgentOrchestrator:
             if age < timedelta(minutes=self.cache_minutes):
                 logger.info(f"⚡ {symbol} ajan kararı cache'den alındı (yaş: {age.total_seconds():.0f}s)")
                 return cache_entry["data"]
+
+        # Tek çağrı modu: kapı bekçisi. Yalnızca YENİ pozisyon açarken
+        # anlamlı — bir çıkışı LLM'e sormuyoruz, bütçe satışı engellememeli.
+        if self.mode == "single":
+            if signal != "BUY":
+                return self._get_default_decision(signal)
+
+            fundamental_text = "Fundamental data unavailable."
+            if self.fundamentals is not None and self.fundamentals.is_enabled():
+                fundamental_text = self.fundamentals.build_context(
+                    symbol, technical_data.get("price", 0) or 0
+                )
+
+            decision = self.judge.evaluate(
+                symbol, technical_data, fundamental_text,
+                news_items or [], portfolio_context,
+            )
+            self._cache[cache_key] = {"data": decision, "timestamp": now}
+            return decision
 
         logger.info(f"🏛️ {symbol} için çoklu-ajan analizi başlıyor...")
 

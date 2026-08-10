@@ -118,7 +118,8 @@ class Backtester:
               f"= {self.fetch_days} gün veri çekiliyor...")
 
         raw = self.fetcher.get_bars_multi(
-            need, timeframe=self.timeframe, lookback_days=self.fetch_days
+            need, timeframe=self.timeframe, lookback_days=self.fetch_days,
+            end_date=getattr(self.args, 'end', None)
         )
 
         data = {}
@@ -499,6 +500,8 @@ def main():
     parser.add_argument("--no-regime", action="store_true",
                         help="Piyasa rejimi filtresini devre dışı bırak")
     parser.add_argument("--benchmark", default="SPY")
+    parser.add_argument("--end", default=None,
+                        help="Test penceresinin bitiş tarihi (YYYY-AA-GG). Geçmiş dönem testleri için.")
     # Sepet parametreleri: config'i değiştirmeden farklı vade profillerini
     # aynı motorla karşılaştırabilmek için.
     parser.add_argument("--stop", type=float, default=None,
@@ -510,6 +513,12 @@ def main():
     parser.add_argument("--symbols", default=None,
                         help="Virgülle ayrılmış sembol listesi (varsayılan: config)")
     parser.add_argument("--label", default=None, help="Çıktıda gösterilecek isim")
+    parser.add_argument("--position-pct", type=float, default=None,
+                        help="Pozisyon başına bakiye yüzdesi (varsayılan: config)")
+    parser.add_argument("--threshold", type=float, default=None,
+                        help="Sinyal eşiği (varsayılan: config, 0.3)")
+    parser.add_argument("--trend-filter", action="store_true",
+                        help="Hisse kendi uzun vadeli ortalamasının altındaysa alma")
     args = parser.parse_args()
 
     config = load_config()
@@ -523,6 +532,12 @@ def main():
         config["risk"]["max_open_positions"] = args.max_positions
     if args.symbols:
         config["trading"]["symbols"] = [s.strip().upper() for s in args.symbols.split(",")]
+    if args.position_pct is not None:
+        config["risk"]["max_position_pct"] = args.position_pct
+    if args.threshold is not None:
+        config["indicators"]["signal_threshold"] = args.threshold
+    if args.trend_filter:
+        config["indicators"]["trend_filter"] = True
 
     if args.label:
         print(f"\n### SEPET: {args.label} ###")

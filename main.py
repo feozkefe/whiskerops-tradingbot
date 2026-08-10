@@ -66,6 +66,8 @@ _running = True
 # emirleri çalışmaya devam eder — duraklatma "riski dondur" demek değil,
 # "yeni risk alma" demek.
 _paused = False
+# En son LLM analizi yapılan bar. Aynı bar tekrar analiz edilmez.
+_last_analyzed_bar = None
 
 
 def _shutdown_handler(signum, frame):
@@ -313,9 +315,37 @@ def run_trading_cycle(
             f"({', '.join(sorted(llm_symbols))})"
         )
 
-    # 4.6. Sentiment analizi — sadece LLM tavanına giren semboller için.
+    # 4.55. Aynı barı tekrar tekrar analiz etme.
+    # Günlük barda sinyal gün içinde değişemez; her döngüde LLM çağırmak
+    # aynı sonucu üretip parayı yakıyordu (günde 10 döngü = 10x maliyet).
+    global _last_analyzed_bar
+    latest_bar = max(
+        (str(s.get("timestamp") or "") for s in signals if s.get("signal") != "ERROR"),
+        default="",
+    )
+    if latest_bar and latest_bar == _last_analyzed_bar:
+        if llm_symbols:
+            logger.info(f"⏭️ Yeni bar yok ({latest_bar[:16]}), LLM katmanı atlanıyor.")
+        llm_symbols = set()
+    elif latest_bar:
+        _last_analyzed_bar = latest_bar
+
+    # 4.6. Haber/sentiment verisi.
+    # single modda ayrı sentiment çağrısı yapılmaz — kapı bekçisi ham
+    # başlıkları kendi okur, iki ayrı LLM çağrısı gereksiz.
     sentiments = {}
-    if sentiment_analyzer.is_enabled():
+    news_by_symbol = {}
+    single_mode = config.get("agents", {}).get("mode", "single") == "single"
+
+    if llm_symbols and single_mode:
+        for symbol in sorted(llm_symbols):
+            try:
+                news_by_symbol[symbol] = sentiment_analyzer._fetch_news(symbol)
+            except Exception as e:
+                logger.warning(f"⚠️ {symbol} haberleri alınamadı: {e}")
+                news_by_symbol[symbol] = []
+        logger.info(f"📰 {len(llm_symbols)} sembol için haber başlıkları çekildi (LLM'siz).")
+    elif sentiment_analyzer.is_enabled():
         if llm_symbols:
             logger.info(
                 f"🧠 Sentiment analizi çalıştırılıyor "
@@ -352,7 +382,8 @@ def run_trading_cycle(
                 "market_regime": regime.get("regime"),
             }
             agent_decision = agent_orchestrator.run_analysis(
-                sig["symbol"], sig, sent, portfolio_context
+                sig["symbol"], sig, sent, portfolio_context,
+                news_items=news_by_symbol.get(sig["symbol"]),
             )
         else:
             agent_decision = agent_orchestrator._get_default_decision(sig["signal"])

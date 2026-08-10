@@ -114,3 +114,10 @@
 | 2026-08-10 17:58:47 | META | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $599.82 | - |
 | 2026-08-10 17:58:47 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $330.86 | - |
 | 2026-08-10 17:58:47 | QCOM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $164.55 | - |
+| 2026-08-10 18:15:26 | NKE | SELL | ATLANDI | ℹ️ NKE için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $42.17 | - |
+| 2026-08-10 18:15:26 | AMD | SELL | ATLANDI | ℹ️ AMD için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $476.57 | - |
+| 2026-08-10 18:20:16 | SPY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $773.87 | - |
+| 2026-08-10 18:20:16 | MSFT | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $511.02 | - |
+| 2026-08-10 18:20:16 | CRM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $196.16 | - |
+| 2026-08-10 18:20:16 | ADBE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $272.06 | - |
+| 2026-08-10 18:20:16 | HD | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $349.08 | - |
