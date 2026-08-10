@@ -387,6 +387,39 @@ class TradeStore:
         trades = self.rebuild_trades()
         return {"fills_seen": fills, "trades_total": trades}
 
+    def position_entry_time(self, symbol: str) -> str | None:
+        """
+        Açık pozisyonun giriş zamanını döndürür (ISO).
+
+        Alpaca pozisyon kaydında giriş zamanı yok; dolumlardan çıkarıyoruz:
+        son satıştan SONRAKİ ilk alım, o pozisyonun açılış anıdır.
+        """
+        if not self.enabled:
+            return None
+
+        last_sell = self._conn.execute(
+            "SELECT MAX(ts) AS t FROM fills WHERE symbol = ? AND side = 'sell'",
+            (symbol,),
+        ).fetchone()
+        cutoff = last_sell["t"] if last_sell and last_sell["t"] else ""
+
+        row = self._conn.execute(
+            "SELECT MIN(ts) AS t FROM fills WHERE symbol = ? AND side = 'buy' AND ts > ?",
+            (symbol, cutoff),
+        ).fetchone()
+        return row["t"] if row and row["t"] else None
+
+    def position_age_days(self, symbol: str) -> float | None:
+        """Açık pozisyonun kaç gündür tutulduğunu döndürür."""
+        entry = self.position_entry_time(symbol)
+        if not entry:
+            return None
+        try:
+            start = datetime.fromisoformat(entry.replace("Z", "+00:00"))
+            return (datetime.now(timezone.utc) - start).total_seconds() / 86400
+        except Exception:
+            return None
+
     # ─── Performans Özeti ──────────────────────────────────────────────
 
     def performance_summary(self) -> dict:

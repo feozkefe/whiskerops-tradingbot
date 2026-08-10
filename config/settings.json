@@ -45,6 +45,17 @@
         "max_positions_per_sector": 2,
         "protective_time_in_force": "gtc"
     },
+    "rotation": {
+        "enabled": true,
+        "min_score_advantage": 0.30,
+        "max_swaps_per_cycle": 1,
+        "min_holding_days": 3
+    },
+    "time_stop": {
+        "enabled": true,
+        "max_holding_days": 20,
+        "min_progress_pct": 1.0
+    },
     "sectors": {
         "AAPL": "TECH", "MSFT": "TECH", "GOOGL": "TECH", "AMZN": "TECH",
         "META": "TECH", "NVDA": "TECH", "TSLA": "TECH", "AVGO": "TECH",

@@ -315,6 +315,46 @@ def run_trading_cycle(
             f"({', '.join(sorted(llm_symbols))})"
         )
 
+    # 4.52. Zaman stopu — hiçbir yere gitmeyen pozisyon sermayeyi kilitler.
+    # Ne stop ne hedef tetikleniyor, sinyal de çıkış demiyorsa pozisyon
+    # süresiz durabiliyordu. Bir slot işgal etmenin de maliyeti var.
+    ts_cfg = config.get("time_stop", {})
+    if ts_cfg.get("enabled", False) and store is not None:
+        max_days = ts_cfg.get("max_holding_days", 20)
+        min_progress = ts_cfg.get("min_progress_pct", 1.0)
+
+        for position in list(positions):
+            symbol = position.get("symbol")
+            if not symbol or not position.get("avg_entry_price"):
+                continue
+
+            age = store.position_age_days(symbol)
+            if age is None or age < max_days:
+                continue
+
+            progress = abs(float(position.get("unrealized_plpc") or 0) * 100)
+            if progress >= min_progress:
+                continue  # hareket var, zamana bırak
+
+            logger.warning(
+                f"⏳ {symbol}: {age:.0f} gündür açık ve %{progress:.2f} hareket "
+                f"(eşik %{min_progress}) — zaman stopu, pozisyon kapatılıyor."
+            )
+            try:
+                executor.close_position(symbol)
+                positions = [p for p in positions if p["symbol"] != symbol]
+                risk_mgr.record_trade()
+                summary["orders"].append({
+                    "symbol": symbol, "side": "SELL",
+                    "qty": position.get("qty", 0),
+                    "price": float(position.get("current_price") or 0),
+                    "order_id": "time-stop",
+                })
+                notifier.notify_time_stop(symbol, age, progress)
+            except Exception as e:
+                logger.error(f"❌ {symbol} zaman stopu başarısız: {e}")
+                summary["errors"].append(f"Time stop {symbol}: {e}")
+
     # 4.55. Aynı barı tekrar tekrar analiz etme.
     # Günlük barda sinyal gün içinde değişemez; her döngüde LLM çağırmak
     # aynı sonucu üretip parayı yakıyordu (günde 10 döngü = 10x maliyet).
@@ -329,6 +369,79 @@ def run_trading_cycle(
         llm_symbols = set()
     elif latest_bar:
         _last_analyzed_bar = latest_bar
+
+    # 4.57. Rotasyon — portföy doluyken daha iyi aday çıkarsa takas.
+    # Bu olmadan sıralamanın dolu portföyde hükmü yok: skoru 0.65 olan
+    # adaylar, skoru 0.15'e düşmüş bir pozisyon slot işgal ettiği için
+    # reddediliyordu. Eşik olmadan bot sürekli takas yapıp komisyon yer.
+    rot_cfg = config.get("rotation", {})
+    if (
+        rot_cfg.get("enabled", False)
+        and not _paused
+        and regime["ok"]
+        and len(positions) >= config["risk"]["max_open_positions"]
+    ):
+        advantage = rot_cfg.get("min_score_advantage", 0.30)
+        swaps_left = rot_cfg.get("max_swaps_per_cycle", 1)
+
+        min_hold = rot_cfg.get("min_holding_days", 3)
+        scored = {s["symbol"]: (s.get("score") or 0) for s in signals}
+
+        # Yeni açılmış pozisyonlar rotasyona kapalı. Aksi halde bot saatler
+        # önce aldığı hisseyi biraz daha yüksek skorlu bir aday için satıp
+        # iki yönlü spread ödüyor — skor gürültüsü işlem maliyetine dönüşür.
+        held = set()
+        for p in positions:
+            symbol = p.get("symbol")
+            if not symbol:
+                continue
+            age = store.position_age_days(symbol) if store is not None else None
+            if age is not None and age < min_hold:
+                logger.debug(f"↩️ {symbol}: {age:.1f} gün, rotasyona kapalı (min {min_hold})")
+                continue
+            held.add(symbol)
+
+        # En zayıf pozisyon: skoru en düşük olan (negatif = zayıflamış)
+        held_scored = [(sym, scored.get(sym, 0)) for sym in held if sym in scored]
+        candidates = [
+            s for s in signals
+            if s["signal"] == "BUY" and s["symbol"] not in held
+        ]
+
+        while swaps_left > 0 and held_scored and candidates:
+            weakest_sym, weakest_score = min(held_scored, key=lambda x: x[1])
+            best = max(candidates, key=lambda s: s.get("score") or 0)
+            best_score = best.get("score") or 0
+
+            if best_score < weakest_score + advantage:
+                break  # kayda değer üstünlük yok, takas etme
+
+            logger.info(
+                f"🔄 Rotasyon: {best['symbol']} (skor {best_score:+.2f}) → "
+                f"{weakest_sym} (skor {weakest_score:+.2f}) yerine geçiyor. "
+                f"Üstünlük {best_score - weakest_score:+.2f} >= {advantage}"
+            )
+            try:
+                executor.close_position(weakest_sym)
+                positions = [p for p in positions if p["symbol"] != weakest_sym]
+                risk_mgr.record_trade()
+                summary["orders"].append({
+                    "symbol": weakest_sym, "side": "SELL", "qty": 0,
+                    "price": 0.0, "order_id": "rotation",
+                })
+                summary.setdefault("rotations", []).append(
+                    {"out": weakest_sym, "in": best["symbol"]}
+                )
+                notifier.notify_rotation(weakest_sym, weakest_score,
+                                         best["symbol"], best_score)
+                # Slot açıldı; adayın alımı normal akışta yapılacak.
+                held_scored = [x for x in held_scored if x[0] != weakest_sym]
+                candidates = [c for c in candidates if c["symbol"] != best["symbol"]]
+                swaps_left -= 1
+            except Exception as e:
+                logger.error(f"❌ Rotasyon başarısız ({weakest_sym}): {e}")
+                summary["errors"].append(f"Rotation {weakest_sym}: {e}")
+                break
 
     # 4.6. Haber/sentiment verisi.
     # single modda ayrı sentiment çağrısı yapılmaz — kapı bekçisi ham

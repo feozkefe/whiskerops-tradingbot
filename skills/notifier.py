@@ -278,6 +278,27 @@ class TelegramNotifier:
                 f"   📝 {reasoning[:200]}"
             )
 
+    def notify_time_stop(self, symbol: str, days: float, progress: float):
+        """Zaman stopu ile pozisyon kapatıldığında bildirim."""
+        self._send(
+            f"⏳ <b>ZAMAN STOPU</b>\n\n"
+            f"📌 <b>{symbol}</b> pozisyonu kapatıldı.\n"
+            f"   {days:.0f} gündür açıktı, hareket %{progress:.2f}\n\n"
+            f"<i>Ne kâra ne zarara giden pozisyon sermayeyi ve bir slotu "
+            f"kilitliyordu.</i>"
+        )
+
+    def notify_rotation(self, out_symbol: str, out_score: float,
+                        in_symbol: str, in_score: float):
+        """Rotasyon yapıldığında bildirim."""
+        self._send(
+            f"🔄 <b>ROTASYON</b>\n\n"
+            f"➖ Çıkan: <b>{out_symbol}</b> (skor {out_score:+.2f})\n"
+            f"➕ Giren: <b>{in_symbol}</b> (skor {in_score:+.2f})\n\n"
+            f"<i>Portföy doluydu; daha güçlü aday zayıflamış pozisyonun "
+            f"yerini aldı.</i>"
+        )
+
     def notify_earnings_exit(self, symbol: str, days: int):
         """Bilanço öncesi pozisyon kapatıldığında bildirim."""
         self._send(
