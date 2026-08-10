@@ -32,6 +32,7 @@ class MarketDataFetcher:
         }
         self.indicators_cfg = config["indicators"]
         self.trading_cfg = config["trading"]
+        self.signal_weights_cfg = config.get("signal_weights", {})
 
     # ─── Veri Çekme ────────────────────────────────────────────────────
 
@@ -244,8 +245,10 @@ class MarketDataFetcher:
         macd_fast = self.indicators_cfg.get("macd_fast", 12)
         macd_slow = self.indicators_cfg.get("macd_slow", 26)
         macd_signal = self.indicators_cfg.get("macd_signal", 9)
-        bb_period = self.indicators_cfg.get("bb_period", 20)
-        bb_std = self.indicators_cfg.get("bb_std_dev", 2)
+        # settings.json bu anahtarları "bollinger_*" olarak tanımlıyor; eski
+        # "bb_*" isimleri hiç eşleşmediği için config değerleri yok sayılıyordu.
+        bb_period = self.indicators_cfg.get("bollinger_period", 20)
+        bb_std = self.indicators_cfg.get("bollinger_std", 2)
 
         df = df.copy()
         df["sma_fast"] = self.calculate_sma(df["close"], sma_fast)
@@ -367,17 +370,19 @@ class MarketDataFetcher:
         elif price < vwap_val:
             votes["vwap"] = -1
 
-        # Ağırlıklar
+        # Ağırlıklar — settings.json'daki signal_weights bloğundan okunur.
+        # Sabit kodlanmışken config'deki değerler hiçbir etki yapmıyordu.
         weights = {
             "sma_crossover": 0.25,
             "rsi": 0.20,
             "macd": 0.25,
             "bollinger": 0.15,
-            "vwap": 0.15
+            "vwap": 0.15,
         }
+        weights.update(self.signal_weights_cfg)
 
         # Final Skor Hesabı
-        score = sum(votes[ind] * weights[ind] for ind in votes)
+        score = sum(votes[ind] * weights.get(ind, 0) for ind in votes)
 
         if score > 0.3:
             signal = "BUY"

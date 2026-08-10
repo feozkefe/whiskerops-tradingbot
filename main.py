@@ -13,6 +13,7 @@ Kullanım:
 import json
 import sys
 import os
+import re
 import time
 import signal
 import logging
@@ -73,6 +74,52 @@ signal.signal(signal.SIGTERM, _shutdown_handler)
 
 # ─── Config Yükleme ───────────────────────────────────────────────────
 
+_ENV_PLACEHOLDER = re.compile(r"^\$\{([A-Z0-9_]+)\}$")
+
+
+def _load_env_file(path: Path):
+    """
+    .env dosyasını okuyup ortam değişkenlerine yazar.
+
+    Zaten tanımlı değişkenler ezilmez — böylece CI veya kabuk üzerinden
+    verilen değerler .env'i geçersiz kılabilir.
+    """
+    if not path.exists():
+        return
+
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        # Tırnak içine alınmış değerleri soy
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+def _resolve_env(node):
+    """Config ağacındaki "${DEGISKEN}" yer tutucularını gerçek değerlerle değiştirir."""
+    if isinstance(node, dict):
+        return {key: _resolve_env(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_resolve_env(item) for item in node]
+    if isinstance(node, str):
+        match = _ENV_PLACEHOLDER.match(node)
+        if match:
+            var_name = match.group(1)
+            value = os.environ.get(var_name, "")
+            if not value:
+                logger.error(
+                    f"❌ {var_name} tanımlı değil. .env dosyanızı kontrol edin "
+                    f"(.env.example dosyasını kopyalayıp doldurun)."
+                )
+                sys.exit(1)
+            return value
+    return node
+
+
 def load_config() -> dict:
     """config/settings.json dosyasından konfigürasyonu yükler."""
     config_path = PROJECT_ROOT / "config" / "settings.json"
@@ -81,8 +128,13 @@ def load_config() -> dict:
         logger.error("config/settings.json dosyasını oluşturun ve API anahtarlarınızı ekleyin.")
         sys.exit(1)
 
+    _load_env_file(PROJECT_ROOT / ".env")
+
     with open(config_path, "r", encoding="utf-8") as f:
         config = json.load(f)
+
+    # Anahtarlar settings.json'da değil .env'de durur; burada yerine konur.
+    config = _resolve_env(config)
 
     logger.info("✅ Konfigürasyon yüklendi")
     return config
@@ -126,10 +178,20 @@ def run_trading_cycle(
         summary["status"] = "ERROR"
         return summary
 
-    # 2. Hesap bilgilerini al
+    # 2. Hesap bilgilerini al ve günlük zarar durumunu senkronize et
     try:
-        equity = executor.get_equity()
-        risk_mgr.set_start_equity(equity)
+        account = executor.get_account()
+        equity = float(account["equity"])
+        last_equity = float(account.get("last_equity") or 0)
+
+        locked = risk_mgr.sync_from_account(equity, last_equity)
+        summary["daily_pnl"] = round(risk_mgr.get_status()["daily_pnl"], 2)
+
+        if locked:
+            logger.warning("⛔ Günlük zarar limiti aktif — bu döngüde yeni pozisyon açılmayacak.")
+            notifier.notify_daily_limit_hit(
+                equity, risk_mgr.get_status()["daily_pnl"], risk_mgr.get_status()["daily_loss_limit_pct"]
+            )
     except Exception as e:
         logger.error(f"❌ Hesap bilgisi alınamadı: {e}")
         summary["errors"].append(f"Account: {e}")
@@ -148,19 +210,24 @@ def run_trading_cycle(
     logger.info(f"🔍 Sembol taraması başlıyor... ({len(config['trading']['symbols'])} sembol)")
     signals = market_data.scan_all_symbols()
 
-    # Pozisyon slotları sınırlı (risk.max_open_positions). Sinyaller liste
-    # sırasıyla işlenirse slotlar config'de önce yazan sembollere gider.
-    # Skor gücüne göre sıralayınca slotlar en güçlü adaylara gider.
-    signals.sort(key=lambda s: abs(s.get("score") or 0), reverse=True)
-
     # 4.5. LLM katmanına giden aday sayısını sınırla.
     # Claude maliyeti aksiyonlu sinyal sayısıyla büyür, o da evren büyüklüğüyle.
-    # Sinyaller skora göre sıralı olduğu için baştan N tanesi en güçlü adaylar.
-    # Tavan dışında kalan sinyaller iptal olmaz: teknik sinyalleriyle akmaya
-    # devam eder, sadece LLM yorumu almazlar. Böylece bütçe bir çıkışı engellemez.
+    # Tavan yön gözetmez, en güçlü sinyalleri seçer. Tavan dışında kalanlar
+    # iptal olmaz: teknik sinyalleriyle akmaya devam eder, sadece LLM yorumu
+    # almazlar. Böylece bütçe hiçbir zaman bir çıkışı engellemez.
     max_llm = config["trading"].get("max_llm_candidates", 5)
-    actionable = [s for s in signals if s["signal"] in ("BUY", "SELL")]
+    actionable = sorted(
+        [s for s in signals if s["signal"] in ("BUY", "SELL")],
+        key=lambda s: abs(s.get("score") or 0),
+        reverse=True,
+    )
     llm_symbols = {s["symbol"] for s in actionable[:max_llm]}
+
+    # İşleme sırası: önce SELL'ler, sonra güce göre BUY'lar.
+    # Satışlar pozisyon slotu açtığı için önce işlenmeli — aksi halde açılan
+    # slot, o sırada zaten reddedilmiş daha güçlü adaylar yerine sonradan
+    # gelen zayıf bir adaya gidiyordu.
+    signals.sort(key=lambda s: (s.get("signal") != "SELL", -abs(s.get("score") or 0)))
 
     if len(actionable) > len(llm_symbols):
         logger.info(
@@ -297,6 +364,7 @@ def run_trading_cycle(
                 # açtığımız pozisyonu eklemezsek max_open_positions kontrolü her
                 # sembolde eski sayıyı görür ve limit sessizce aşılır.
                 positions.append({"symbol": sig["symbol"], "qty": str(final_qty)})
+                risk_mgr.record_trade()
 
             elif sig["signal"] == "SELL":
                 # Mevcut pozisyonu kapat
@@ -320,6 +388,7 @@ def run_trading_cycle(
                 # Kapatılan pozisyon listeden düşmeli, yoksa açılan slot
                 # bu döngüde tekrar kullanılamaz.
                 positions = [p for p in positions if p["symbol"] != sig["symbol"]]
+                risk_mgr.record_trade()
 
         except Exception as e:
             error_msg = f"❌ {sig['symbol']} emir hatası: {e}"
@@ -351,6 +420,24 @@ def run_trading_cycle(
     return summary
 
 
+def send_daily_summary(executor, risk_mgr, notifier):
+    """Gün sonu özetini Telegram'a gönderir. Notifier gün başına bir kez yollar."""
+    try:
+        account = executor.get_account()
+        positions = executor.get_positions()
+        status = risk_mgr.get_status()
+        sent = notifier.notify_daily_summary(
+            equity=float(account["equity"]),
+            daily_pnl=status["daily_pnl"],
+            positions=positions,
+            trades_today=status["trades_today"],
+        )
+        if sent:
+            logger.info("📊 Gün sonu raporu gönderildi.")
+    except Exception as e:
+        logger.error(f"❌ Gün sonu raporu gönderilemedi: {e}")
+
+
 # ─── Hesap Durumu Raporu ───────────────────────────────────────────────
 
 def show_status(executor: OrderExecutor, risk_mgr: RiskManager):
@@ -361,6 +448,11 @@ def show_status(executor: OrderExecutor, risk_mgr: RiskManager):
 
     try:
         account = executor.get_account()
+        # Günlük P&L hesaptan senkronize edilmeli, yoksa rapor hep 0 gösterir.
+        risk_mgr.sync_from_account(
+            float(account["equity"]),
+            float(account.get("last_equity") or 0),
+        )
         print(f"\n  💰 Toplam Bakiye:    ${float(account['equity']):>12,.2f}")
         print(f"  💵 Nakit:            ${float(account['cash']):>12,.2f}")
         print(f"  📊 Alım Gücü:       ${float(account['buying_power']):>12,.2f}")
@@ -460,6 +552,9 @@ def main():
     interval = config["trading"]["check_interval_seconds"]
     logger.info(f"♻️ Sürekli mod — her {interval} saniyede bir kontrol edilecek")
 
+    # Gün sonu raporunu yalnızca piyasanın bugün açık olduğu günlerde gönder.
+    last_open_cycle_date = None
+
     while _running:
         try:
             summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config)
@@ -467,7 +562,15 @@ def main():
             # Telegram döngü özeti
             notifier.notify_cycle_summary(summary)
 
+            today = datetime.now().strftime("%Y-%m-%d")
+            if summary.get("status") == "COMPLETED":
+                last_open_cycle_date = today
+
             if summary.get("status") == "MARKET_CLOSED":
+                # Bugün açıktı, şimdi kapandı → günü kapat ve raporu gönder.
+                if last_open_cycle_date == today:
+                    send_daily_summary(executor, risk_mgr, notifier)
+
                 logger.info(f"😴 Piyasa kapalı, {interval * 5} saniye bekleniyor...")
                 for _ in range(interval * 5):
                     if not _running:

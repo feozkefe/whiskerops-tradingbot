@@ -58,6 +58,42 @@ class RiskManager:
             self._start_equity = equity
             logger.info(f"💰 Günün başlangıç bakiyesi: ${equity:,.2f}")
 
+    def sync_from_account(self, equity: float, last_equity: float):
+        """
+        Günlük P&L'i doğrudan hesaptan senkronize eder ve gerekirse günü kilitler.
+
+        Alpaca'nın `last_equity` alanı önceki kapanıştaki bakiyedir, yani
+        `equity - last_equity` günün gerçek P&L'idir. İşlem işlem toplamaya
+        çalışmaktan hem daha basit hem daha doğru: gerçekleşmemiş zararı,
+        bot dışında kapanan bracket emirlerini ve komisyonu da kapsar.
+        """
+        self._check_day_reset()
+
+        if last_equity and last_equity > 0:
+            self._start_equity = last_equity
+        else:
+            self.set_start_equity(equity)
+
+        self._daily_pnl = equity - self._start_equity
+
+        if not self._daily_locked and self._daily_pnl < 0 and self._start_equity:
+            loss_pct = abs(self._daily_pnl) / self._start_equity
+            if loss_pct >= self.daily_loss_limit_pct:
+                self._daily_locked = True
+                logger.warning(
+                    f"🛑 GÜNLÜK ZARAR LİMİTİ AŞILDI! "
+                    f"Zarar: ${abs(self._daily_pnl):,.2f} "
+                    f"(%{loss_pct * 100:.2f} >= %{self.daily_loss_limit_pct * 100:.0f}). "
+                    f"Bugün yeni pozisyon açılmayacak."
+                )
+
+        return self._daily_locked
+
+    def record_trade(self):
+        """Gerçekleşen bir işlemi günlük sayaca ekler."""
+        self._check_day_reset()
+        self._trades_today += 1
+
     # ─── Pozisyon Boyutu Hesaplama ─────────────────────────────────────
 
     def calculate_position_size(self, equity: float, price: float) -> int:
@@ -139,19 +175,6 @@ class RiskManager:
             self.log_decision(symbol, signal_type, "REDDEDİLDİ", reason, 0, price)
             return {"approved": False, "qty": 0, "reason": reason}
 
-        if self._start_equity and self._daily_pnl < 0:
-            loss_pct = abs(self._daily_pnl) / self._start_equity
-            if loss_pct >= self.daily_loss_limit_pct:
-                self._daily_locked = True
-                reason = (
-                    f"🛑 Günlük zarar limiti aşıldı! "
-                    f"Zarar: ${abs(self._daily_pnl):,.2f} "
-                    f"(%{loss_pct * 100:.1f} > %{self.daily_loss_limit_pct * 100:.0f})"
-                )
-                logger.warning(reason)
-                self.log_decision(symbol, signal_type, "REDDEDİLDİ", reason, 0, price)
-                return {"approved": False, "qty": 0, "reason": reason}
-
         # 3. Maksimum açık pozisyon kontrolü
         if signal_type == "BUY" and len(open_positions) >= self.max_open_positions:
             reason = (
@@ -193,18 +216,6 @@ class RiskManager:
         )
         logger.info(reason)
         return {"approved": True, "qty": qty, "reason": reason}
-
-    # ─── Günlük P&L Güncelleme ─────────────────────────────────────────
-
-    def update_daily_pnl(self, pnl: float):
-        """Günlük P&L'i günceller."""
-        self._check_day_reset()
-        self._daily_pnl += pnl
-        self._trades_today += 1
-        logger.info(
-            f"📊 Günlük P&L güncellendi: ${self._daily_pnl:+,.2f} "
-            f"(bu işlem: ${pnl:+,.2f}, toplam işlem: {self._trades_today})"
-        )
 
     # ─── Günlük Kaydı ─────────────────────────────────────────────────
 

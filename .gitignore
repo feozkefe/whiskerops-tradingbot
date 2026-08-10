@@ -8,10 +8,8 @@ dist/
 build/
 *.egg
 
-# Config (API keys - NEVER commit)
-config/settings.json
-
-# Environment
+# Environment — API anahtarları burada, ASLA commit edilmez.
+# settings.json artık sadece ${DEGISKEN} yer tutucusu içerir, takip edilir.
 .env
 .venv/
 venv/

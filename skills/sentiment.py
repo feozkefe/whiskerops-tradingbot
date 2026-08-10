@@ -118,7 +118,7 @@ class SentimentAnalyzer:
             "}"
         )
 
-        model = self.claude_cfg.get("model", "claude-3-5-haiku-20241022")
+        model = self.claude_cfg.get("model", "claude-haiku-4-5-20251001")
         max_tokens = self.claude_cfg.get("max_tokens", 512)
 
         message = self.client.messages.create(

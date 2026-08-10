@@ -31,6 +31,10 @@ class TelegramNotifier:
         self.token = self.telegram_cfg.get("bot_token", "")
         self.chat_id = self.telegram_cfg.get("chat_id", "")
 
+        # Gün bazında tek sefer gönderilen bildirimler için işaretçiler
+        self._daily_limit_notified = None
+        self._daily_summary_sent = None
+
         if self.enabled and self.token:
             self.api_url = self.BASE_URL.format(token=self.token)
             # Chat ID yoksa otomatik bulmaya çalış
@@ -132,26 +136,60 @@ class TelegramNotifier:
 
     def notify_signal_override(self, symbol: str, original: str, new: str,
                                confidence: float, reasoning: str):
-        """Fon Yöneticisi sinyal değiştirdiğinde bildirim."""
-        self._send(
-            f"🎯 <b>AJAN SİNYAL DEĞİŞİKLİĞİ</b>\n\n"
-            f"📌 <b>{symbol}</b>\n"
-            f"   {original} → <b>{new}</b>\n"
-            f"   Güven: {confidence:.0%}\n"
-            f"   📝 {reasoning[:200]}"
-        )
+        """
+        Fon Yöneticisi teknik sinyali değiştirdiğinde bildirim.
 
-    def notify_skip(self, symbol: str, signal: str, reason: str):
-        """İşlem atlandığında bildirim (sadece BUY/SELL atlamalarında)."""
-        if signal in ("BUY", "SELL"):
+        Değişiklik HOLD'a doğruysa hiçbir emir gönderilmez. Bu durumu emir
+        bildirimiyle aynı görünümde yollamak "işlem açıldı" izlenimi veriyordu;
+        başlık artık sonucu açıkça söylüyor.
+        """
+        if new == "HOLD":
             self._send(
-                f"⏭️ <b>İŞLEM ATLANDI</b>\n\n"
-                f"📌 {symbol} ({signal})\n"
-                f"📝 {reason[:200]}"
+                f"🛑 <b>AJAN VETO — İŞLEM YAPILMADI</b>\n\n"
+                f"📌 <b>{symbol}</b>\n"
+                f"   Teknik sinyal {original} idi, ajanlar HOLD dedi.\n"
+                f"   Güven: {confidence:.0%}\n"
+                f"   📝 {reasoning[:200]}\n\n"
+                f"<i>Pozisyon açılmadı, portföyünüz değişmedi.</i>"
+            )
+        else:
+            self._send(
+                f"🎯 <b>AJAN SİNYAL DEĞİŞİKLİĞİ</b>\n\n"
+                f"📌 <b>{symbol}</b>\n"
+                f"   {original} → <b>{new}</b>\n"
+                f"   Güven: {confidence:.0%}\n"
+                f"   📝 {reasoning[:200]}"
             )
 
+    def notify_daily_limit_hit(self, equity: float, daily_pnl: float, limit_pct: float):
+        """
+        Günlük zarar limiti tetiklendiğinde bir kez bildirim gönderir.
+
+        Limit aktifken her döngüde tekrar göndermemek için gün bazında
+        tek seferlik tutulur.
+        """
+        today = datetime.now().strftime("%Y-%m-%d")
+        if self._daily_limit_notified == today:
+            return
+        self._daily_limit_notified = today
+
+        self._send(
+            f"⛔ <b>GÜNLÜK ZARAR LİMİTİ AŞILDI</b>\n\n"
+            f"💰 Bakiye: ${equity:,.2f}\n"
+            f"📉 Günlük P&L: ${daily_pnl:+,.2f}\n"
+            f"🚧 Limit: %{limit_pct:.0f}\n\n"
+            f"<b>Bugün yeni pozisyon açılmayacak.</b>\n"
+            f"<i>Açık pozisyonların stop/take-profit emirleri çalışmaya devam eder.</i>"
+        )
+
     def notify_cycle_summary(self, summary: dict):
-        """Döngü özeti bildirim."""
+        """
+        Döngü özeti bildirim.
+
+        Atlanan işlemler burada toplu olarak özetlenir. Sembol başına ayrı
+        mesaj göndermek 43 sembollük evrende kullanılamaz hale geliyordu
+        (tek döngüde 6+ "limit doldu" mesajı).
+        """
         orders = summary.get("orders", [])
         errors = summary.get("errors", [])
         skipped = summary.get("skipped", [])
@@ -168,6 +206,18 @@ class TelegramNotifier:
             for o in orders:
                 text += f"   {o['side']} {o['symbol']} x{o['qty']} @ ${o['price']:.2f}\n"
 
+        # Atlanan BUY/SELL'leri gerekçeye göre grupla — HOLD'lar zaten gürültü.
+        actionable_skips = [s for s in skipped if s.get("signal") in ("BUY", "SELL")]
+        if actionable_skips:
+            grouped = {}
+            for s in actionable_skips:
+                key = self._skip_reason_key(s.get("reason", ""))
+                grouped.setdefault(key, []).append(s["symbol"])
+            text += "\n⏭️ <b>Atlananlar:</b>\n"
+            for reason, symbols in grouped.items():
+                text += f"   {reason}: {', '.join(symbols[:6])}"
+                text += f" (+{len(symbols) - 6})\n" if len(symbols) > 6 else "\n"
+
         if errors:
             text += "\n❌ <b>Hatalar:</b>\n"
             for e in errors[:3]:
@@ -175,9 +225,36 @@ class TelegramNotifier:
 
         self._send(text)
 
+    @staticmethod
+    def _skip_reason_key(reason: str) -> str:
+        """Uzun gerekçe metnini kısa bir gruplama etiketine indirger."""
+        if "zaten açık pozisyon" in reason:
+            return "Zaten pozisyonda"
+        if "Maksimum açık pozisyon" in reason:
+            return "Pozisyon limiti dolu"
+        if "short açılmaz" in reason:
+            return "Pozisyon yok (short kapalı)"
+        if "zarar limiti" in reason:
+            return "Günlük zarar limiti"
+        if "bilanço" in reason.lower():
+            return "Bilanço yakın"
+        if "rejim" in reason.lower() or "piyasa trendi" in reason.lower():
+            return "Piyasa rejimi olumsuz"
+        return "Diğer"
+
     def notify_daily_summary(self, equity: float, daily_pnl: float,
-                             positions: list, trades_today: int):
-        """Günlük özet bildirim."""
+                             positions: list, trades_today: int) -> bool:
+        """
+        Günlük özet bildirim. Gün başına bir kez gönderilir.
+
+        Returns:
+            Bu çağrıda gönderildiyse True, bugün zaten gönderilmişse False.
+        """
+        today = datetime.now().strftime("%Y-%m-%d")
+        if self._daily_summary_sent == today:
+            return False
+        self._daily_summary_sent = today
+
         pnl_emoji = "📈" if daily_pnl >= 0 else "📉"
         pos_text = ""
         for p in positions[:10]:
@@ -192,8 +269,9 @@ class TelegramNotifier:
             f"{pnl_emoji} Günlük P&L: ${daily_pnl:+.2f}\n"
             f"📦 Açık Pozisyon: {len(positions)}\n"
             f"🔄 Bugünkü İşlem: {trades_today}\n\n"
-            f"<b>Pozisyonlar:</b>\n{pos_text}"
+            f"<b>Pozisyonlar:</b>\n{pos_text or '   (yok)'}"
         )
+        return True
 
     def notify_error(self, error: str):
         """Kritik hata bildirimi."""
