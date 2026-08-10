@@ -20,6 +20,9 @@ logger = logging.getLogger("claw.market_data")
 class MarketDataFetcher:
     """Alpaca'dan piyasa verisi çeker ve teknik analiz sinyalleri üretir."""
 
+    # Alpaca çoklu-sembol uç noktası tek istekte bu kadar sembol kabul eder.
+    MAX_SYMBOLS_PER_REQUEST = 200
+
     def __init__(self, config: dict):
         alpaca_cfg = config["alpaca"]
         self.data_url = alpaca_cfg.get("data_url", "https://data.alpaca.markets/v2")
@@ -65,9 +68,17 @@ class MarketDataFetcher:
         resp.raise_for_status()
         data = resp.json()
 
-        bars = data.get("bars", [])
-        if not bars:
+        df = self._bars_to_df(data.get("bars", []))
+        if df.empty:
             logger.warning(f"⚠️ {symbol} için bar verisi bulunamadı!")
+            return df
+
+        logger.info(f"📈 {symbol}: {len(df)} bar çekildi ({df['timestamp'].iloc[0]} → {df['timestamp'].iloc[-1]})")
+        return df
+
+    def _bars_to_df(self, bars: list) -> pd.DataFrame:
+        """Alpaca bar listesini normalize edilmiş OHLCV DataFrame'e çevirir."""
+        if not bars:
             return pd.DataFrame()
 
         df = pd.DataFrame(bars)
@@ -84,9 +95,80 @@ class MarketDataFetcher:
         df = df[["timestamp", "open", "high", "low", "close", "volume"]]
         df["timestamp"] = pd.to_datetime(df["timestamp"])
         df = df.sort_values("timestamp").reset_index(drop=True)
-
-        logger.info(f"📈 {symbol}: {len(df)} bar çekildi ({df['timestamp'].iloc[0]} → {df['timestamp'].iloc[-1]})")
         return df
+
+    def get_bars_multi(
+        self,
+        symbols: list[str],
+        timeframe: str = None,
+        lookback_days: int = None,
+    ) -> dict[str, pd.DataFrame]:
+        """
+        Birden fazla sembolün bar verisini tek uç noktadan toplu çeker.
+
+        Sembol başına ayrı istek atmak yerine Alpaca'nın çoklu-sembol
+        uç noktasını kullanır: 40 sembol için 40 istek yerine 1 istek.
+
+        Args:
+            symbols: Sembol listesi
+            timeframe: Bar periyodu (ör: "1Hour")
+            lookback_days: Kaç günlük veri
+
+        Returns:
+            {sembol: OHLCV DataFrame}. Veri dönmeyen semboller sözlükte yer almaz.
+        """
+        if not symbols:
+            return {}
+
+        timeframe = timeframe or self.trading_cfg["timeframe"]
+        lookback_days = lookback_days or self.trading_cfg["lookback_days"]
+
+        # Ücretsiz planda son 15 dk verisi kısıtlı — 20 dk geriye çekiyoruz
+        end = datetime.utcnow() - timedelta(minutes=20)
+        start = end - timedelta(days=lookback_days)
+
+        url = f"{self.data_url}/stocks/bars"
+        raw: dict[str, list] = {}
+
+        for i in range(0, len(symbols), self.MAX_SYMBOLS_PER_REQUEST):
+            chunk = symbols[i:i + self.MAX_SYMBOLS_PER_REQUEST]
+            page_token = None
+
+            # Alpaca sembol başına değil toplam bar sayısına göre sayfalar,
+            # bu yüzden next_page_token bitene kadar dönmek gerekir.
+            while True:
+                params = {
+                    "symbols": ",".join(chunk),
+                    "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "timeframe": timeframe,
+                    "limit": 10000,
+                    "adjustment": "split",
+                    "feed": "iex",
+                }
+                if page_token:
+                    params["page_token"] = page_token
+
+                resp = requests.get(url, headers=self.headers, params=params, timeout=30)
+                resp.raise_for_status()
+                data = resp.json()
+
+                for sym, bars in (data.get("bars") or {}).items():
+                    raw.setdefault(sym, []).extend(bars)
+
+                page_token = data.get("next_page_token")
+                if not page_token:
+                    break
+
+        result = {sym: self._bars_to_df(bars) for sym, bars in raw.items()}
+        result = {sym: df for sym, df in result.items() if not df.empty}
+
+        missing = [s for s in symbols if s not in result]
+        logger.info(
+            f"📈 Toplu veri: {len(result)}/{len(symbols)} sembol çekildi"
+            + (f" | veri yok: {', '.join(missing[:10])}" if missing else "")
+        )
+        return result
 
     # ─── Teknik İndikatörler ───────────────────────────────────────────
 
@@ -187,11 +269,16 @@ class MarketDataFetcher:
 
     # ─── Sinyal Üretimi ────────────────────────────────────────────────
 
-    def get_signals(self, symbol: str) -> dict:
+    def get_signals(self, symbol: str, df: pd.DataFrame = None) -> dict:
         """
         Belirli bir sembol için teknik analiz sinyali üretir ve kompozit skorlama uygular.
+
+        Args:
+            symbol: Hisse sembolü
+            df: Önceden çekilmiş bar verisi. Verilmezse tek sembollük istek atılır.
         """
-        df = self.get_bars(symbol)
+        if df is None:
+            df = self.get_bars(symbol)
         if df.empty:
             return {
                 "symbol": symbol,
@@ -213,7 +300,14 @@ class MarketDataFetcher:
         df = self.add_indicators(df)
 
         # NaN olmayan son satırı al
-        latest = df.dropna(subset=["sma_fast", "sma_slow", "rsi", "macd_line", "bb_middle", "vwap"]).iloc[-1]
+        ready = df.dropna(subset=["sma_fast", "sma_slow", "rsi", "macd_line", "bb_middle", "vwap"])
+        if ready.empty:
+            # Geniş sembol evreninde bazı hisselerde SMA50'yi dolduracak kadar bar olmayabilir.
+            raise ValueError(
+                f"göstergeler için yeterli bar yok ({len(df)} bar var, "
+                f"en az {self.indicators_cfg.get('sma_slow', 50)} gerekli)"
+            )
+        latest = ready.iloc[-1]
 
         price = float(latest["close"])
         sma_fast_val = float(latest["sma_fast"])
@@ -345,12 +439,24 @@ class MarketDataFetcher:
         return float(df.iloc[-1]["close"])
 
     def scan_all_symbols(self) -> list[dict]:
-        """Tüm takip edilen semboller için sinyal taraması yapar."""
+        """
+        Tüm takip edilen semboller için sinyal taraması yapar.
+
+        Bar verisi tek toplu istekte çekilir; sembol sayısı arttıkça
+        tarama süresi ve istek sayısı sabit kalır.
+        """
         symbols = self.trading_cfg["symbols"]
+
+        try:
+            bars_by_symbol = self.get_bars_multi(symbols)
+        except Exception as e:
+            logger.error(f"❌ Toplu veri çekimi başarısız, tek tek denenecek: {e}")
+            bars_by_symbol = {}
+
         results = []
         for symbol in symbols:
             try:
-                signal = self.get_signals(symbol)
+                signal = self.get_signals(symbol, df=bars_by_symbol.get(symbol))
                 results.append(signal)
             except Exception as e:
                 logger.error(f"❌ {symbol} taraması başarısız: {e}")

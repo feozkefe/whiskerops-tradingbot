@@ -148,12 +148,38 @@ def run_trading_cycle(
     logger.info(f"🔍 Sembol taraması başlıyor... ({len(config['trading']['symbols'])} sembol)")
     signals = market_data.scan_all_symbols()
 
-    # 4.5. Sentiment analizi (aktifse)
+    # Pozisyon slotları sınırlı (risk.max_open_positions). Sinyaller liste
+    # sırasıyla işlenirse slotlar config'de önce yazan sembollere gider.
+    # Skor gücüne göre sıralayınca slotlar en güçlü adaylara gider.
+    signals.sort(key=lambda s: abs(s.get("score") or 0), reverse=True)
+
+    # 4.5. LLM katmanına giden aday sayısını sınırla.
+    # Claude maliyeti aksiyonlu sinyal sayısıyla büyür, o da evren büyüklüğüyle.
+    # Sinyaller skora göre sıralı olduğu için baştan N tanesi en güçlü adaylar.
+    # Tavan dışında kalan sinyaller iptal olmaz: teknik sinyalleriyle akmaya
+    # devam eder, sadece LLM yorumu almazlar. Böylece bütçe bir çıkışı engellemez.
+    max_llm = config["trading"].get("max_llm_candidates", 5)
+    actionable = [s for s in signals if s["signal"] in ("BUY", "SELL")]
+    llm_symbols = {s["symbol"] for s in actionable[:max_llm]}
+
+    if len(actionable) > len(llm_symbols):
+        logger.info(
+            f"💰 Maliyet tavanı: {len(actionable)} aksiyonlu sinyalden en güçlü "
+            f"{len(llm_symbols)} tanesi LLM katmanına gidiyor "
+            f"({', '.join(sorted(llm_symbols))})"
+        )
+
+    # 4.6. Sentiment analizi — sadece LLM tavanına giren semboller için.
     sentiments = {}
     if sentiment_analyzer.is_enabled():
-        logger.info("🧠 Sentiment analizi çalıştırılıyor...")
-        sentiment_symbols = [s["symbol"] for s in signals if s["signal"] != "ERROR"]
-        sentiments = sentiment_analyzer.analyze_batch(sentiment_symbols)
+        if llm_symbols:
+            logger.info(
+                f"🧠 Sentiment analizi çalıştırılıyor "
+                f"({len(llm_symbols)}/{len(signals)} sembol)..."
+            )
+            sentiments = sentiment_analyzer.analyze_batch(sorted(llm_symbols))
+        else:
+            logger.info("🧠 Aksiyonlu sinyal yok, sentiment analizi atlanıyor.")
 
     for sig in signals:
         summary["signals"].append(sig)
@@ -166,8 +192,11 @@ def run_trading_cycle(
         sent = sentiments.get(sig["symbol"], sentiment_analyzer._get_default_response())
         sig["sentiment"] = sent
 
-        # 5.5 Çoklu-Ajan Karar Sistemi (aktifse)
-        agent_decision = agent_orchestrator.run_analysis(sig["symbol"], sig, sent)
+        # 5.5 Çoklu-Ajan Karar Sistemi (aktifse, ve maliyet tavanına girdiyse)
+        if sig["symbol"] in llm_symbols:
+            agent_decision = agent_orchestrator.run_analysis(sig["symbol"], sig, sent)
+        else:
+            agent_decision = agent_orchestrator._get_default_decision(sig["signal"])
         sig["agent_decision"] = agent_decision
 
         # Ajan sistemi aktifse, Fon Yöneticisi kararını kullan
@@ -264,6 +293,10 @@ def run_trading_cycle(
                     sig["symbol"], "BUY", final_qty, sig["price"],
                     order["id"], sent["sentiment"], agent_decision,
                 )
+                # Pozisyon listesi döngü başında bir kez çekiliyor. Aynı döngüde
+                # açtığımız pozisyonu eklemezsek max_open_positions kontrolü her
+                # sembolde eski sayıyı görür ve limit sessizce aşılır.
+                positions.append({"symbol": sig["symbol"], "qty": str(final_qty)})
 
             elif sig["signal"] == "SELL":
                 # Mevcut pozisyonu kapat
@@ -284,6 +317,9 @@ def run_trading_cycle(
                     "price": sig["price"],
                     "order_id": result.get("id", "N/A"),
                 })
+                # Kapatılan pozisyon listeden düşmeli, yoksa açılan slot
+                # bu döngüde tekrar kullanılamaz.
+                positions = [p for p in positions if p["symbol"] != sig["symbol"]]
 
         except Exception as e:
             error_msg = f"❌ {sig['symbol']} emir hatası: {e}"
