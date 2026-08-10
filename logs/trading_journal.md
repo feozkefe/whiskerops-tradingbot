@@ -20,3 +20,82 @@
 | 2026-08-07 17:53:59 | MSFT | BUY | ATLANDI | ⚠️ MSFT için zaten açık pozisyon var, tekrar alım yapılmaz. | 0 | $503.43 | - |
 | 2026-08-07 18:09:08 | AAPL | BUY | ATLANDI | ⚠️ AAPL için zaten açık pozisyon var, tekrar alım yapılmaz. | 0 | $312.19 | - |
 | 2026-08-07 18:21:21 | AAPL | BUY | ATLANDI | ⚠️ AAPL için zaten açık pozisyon var, tekrar alım yapılmaz. | 0 | $311.85 | - |
+| 2026-08-10 15:36:42 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $355.20 | BAŞARISIZ |
+| 2026-08-10 15:36:42 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $563.05 | - |
+| 2026-08-10 15:37:20 | CRM | BUY | ATLANDI | ⚠️ TECH sektöründe zaten 3 pozisyon var (limit 2): AAPL, GOOGL, MSFT. Yoğunlaşma riski, CRM alınmıyor. | 0 | $191.89 | - |
+| 2026-08-10 15:39:16 | JNJ | BUY | ONAYLANDI | ✅ Risk kontrolü geçildi / 38 adet @ $259.62 = $9,865.37 / Bakiyenin %9.9'i / Sinyal: Skor: 0.50 (MODERATE). Oylar: SMA=1 | 28 | $259.62 | Order ID: b1b40ca5... |
+| 2026-08-10 15:39:17 | LLY | BUY | ONAYLANDI | ✅ Risk kontrolü geçildi / 8 adet @ $1209.36 = $9,674.88 / Bakiyenin %9.7'i / Sinyal: Skor: 0.50 (MODERATE). Oylar: SMA=1 | 6 | $1209.36 | Order ID: e658a3eb... |
+| 2026-08-10 15:39:17 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $26.66 | - |
+| 2026-08-10 15:39:17 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $328.26 | - |
+| 2026-08-10 15:55:20 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $353.53 | BAŞARISIZ |
+| 2026-08-10 15:55:20 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $566.50 | - |
+| 2026-08-10 15:55:20 | CRM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $193.63 | - |
+| 2026-08-10 15:56:08 | CSCO | BUY | ATLANDI | 📅 Bilanço yakın: CSCO 2026-08-12 tarihinde bilanço açıklıyor (2 gün kaldı, eşik 3). Bilanço gap'inde stop-loss korumaz,  | 0 | $123.81 | - |
+| 2026-08-10 15:56:08 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.73 | - |
+| 2026-08-10 15:56:08 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $259.60 | - |
+| 2026-08-10 15:56:08 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $26.84 | - |
+| 2026-08-10 15:56:08 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $328.42 | - |
+| 2026-08-10 16:12:56 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $353.93 | BAŞARISIZ |
+| 2026-08-10 16:12:56 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $565.52 | - |
+| 2026-08-10 16:15:34 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.64 | - |
+| 2026-08-10 16:15:34 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $259.80 | - |
+| 2026-08-10 16:15:34 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1207.79 | - |
+| 2026-08-10 16:15:34 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $26.90 | - |
+| 2026-08-10 16:15:34 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $329.24 | - |
+| 2026-08-10 16:32:33 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $356.99 | BAŞARISIZ |
+| 2026-08-10 16:32:33 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $562.51 | - |
+| 2026-08-10 16:32:55 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $259.73 | - |
+| 2026-08-10 16:32:55 | ORCL | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $149.77 | - |
+| 2026-08-10 16:32:55 | CSCO | BUY | ATLANDI | 📅 Bilanço yakın: CSCO 2026-08-12 tarihinde bilanço açıklıyor (2 gün kaldı, eşik 3). Bilanço gap'inde stop-loss korumaz,  | 0 | $123.93 | - |
+| 2026-08-10 16:32:55 | NFLX | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $74.75 | - |
+| 2026-08-10 16:32:55 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.75 | - |
+| 2026-08-10 16:32:55 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1213.48 | - |
+| 2026-08-10 16:32:55 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $26.88 | - |
+| 2026-08-10 16:32:55 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $331.55 | - |
+| 2026-08-10 16:49:34 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $355.53 | BAŞARISIZ |
+| 2026-08-10 16:49:35 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $564.00 | - |
+| 2026-08-10 16:52:12 | JPM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $359.01 | - |
+| 2026-08-10 16:52:12 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $259.81 | - |
+| 2026-08-10 16:52:12 | ORCL | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $149.83 | - |
+| 2026-08-10 16:52:12 | NFLX | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $74.83 | - |
+| 2026-08-10 16:52:12 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.87 | - |
+| 2026-08-10 16:52:12 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1214.33 | - |
+| 2026-08-10 16:52:12 | MSFT | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $509.86 | - |
+| 2026-08-10 16:52:12 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $26.96 | - |
+| 2026-08-10 16:52:12 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $331.07 | - |
+| 2026-08-10 17:08:16 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $353.88 | BAŞARISIZ |
+| 2026-08-10 17:08:16 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $565.24 | - |
+| 2026-08-10 17:09:03 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $259.55 | - |
+| 2026-08-10 17:09:03 | ORCL | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $149.75 | - |
+| 2026-08-10 17:09:03 | NFLX | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $75.00 | - |
+| 2026-08-10 17:09:03 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.83 | - |
+| 2026-08-10 17:09:03 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1213.20 | - |
+| 2026-08-10 17:09:03 | MSFT | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $509.19 | - |
+| 2026-08-10 17:09:03 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $27.02 | - |
+| 2026-08-10 17:09:03 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $329.42 | - |
+| 2026-08-10 17:09:03 | QCOM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $165.32 | - |
+| 2026-08-10 17:25:42 | V | SELL | ATLANDI | ℹ️ V için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $361.60 | - |
+| 2026-08-10 17:25:43 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $354.39 | BAŞARISIZ |
+| 2026-08-10 17:25:43 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $565.34 | - |
+| 2026-08-10 17:28:11 | CSCO | BUY | ATLANDI | 📅 Bilanço yakın: CSCO 2026-08-12 tarihinde bilanço açıklıyor (2 gün kaldı, eşik 3). Bilanço gap'inde stop-loss korumaz,  | 0 | $123.44 | - |
+| 2026-08-10 17:28:11 | JPM | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $359.93 | - |
+| 2026-08-10 17:28:11 | AMZN | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $279.33 | - |
+| 2026-08-10 17:28:11 | NFLX | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $74.91 | - |
+| 2026-08-10 17:28:11 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $260.32 | - |
+| 2026-08-10 17:28:11 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1216.67 | - |
+| 2026-08-10 17:28:11 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $27.07 | - |
+| 2026-08-10 17:28:11 | META | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $599.55 | - |
+| 2026-08-10 17:28:11 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $330.10 | - |
+| 2026-08-10 17:44:12 | V | SELL | ATLANDI | ℹ️ V için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $361.25 | - |
+| 2026-08-10 17:44:13 | GOOGL | SELL | HATA | 403 Client Error: Forbidden for url: https://paper-api.alpaca.markets/v2/positions/GOOGL | 28 | $353.74 | BAŞARISIZ |
+| 2026-08-10 17:44:13 | MA | SELL | ATLANDI | ℹ️ MA için SELL sinyali var ama açık pozisyon yok, short açılmaz. | 0 | $564.03 | - |
+| 2026-08-10 17:45:26 | BAC | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $63.80 | - |
+| 2026-08-10 17:45:26 | JNJ | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $260.13 | - |
+| 2026-08-10 17:45:26 | AMZN | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $279.35 | - |
+| 2026-08-10 17:45:26 | NFLX | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $74.98 | - |
+| 2026-08-10 17:45:26 | LLY | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $1213.89 | - |
+| 2026-08-10 17:45:26 | MSFT | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $509.44 | - |
+| 2026-08-10 17:45:26 | ADBE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $270.71 | - |
+| 2026-08-10 17:45:26 | PFE | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $27.02 | - |
+| 2026-08-10 17:45:26 | META | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $599.47 | - |
+| 2026-08-10 17:45:26 | TSLA | BUY | REDDEDİLDİ | ⚠️ Maksimum açık pozisyon limitine ulaşıldı (5/5) | 0 | $328.85 | - |

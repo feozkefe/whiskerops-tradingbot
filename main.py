@@ -62,6 +62,10 @@ logger = logging.getLogger("claw.main")
 # ─── Graceful Shutdown ─────────────────────────────────────────────────
 
 _running = True
+# Telegram /durdur ile yeni pozisyon açma durdurulur. Çıkışlar ve koruma
+# emirleri çalışmaya devam eder — duraklatma "riski dondur" demek değil,
+# "yeni risk alma" demek.
+_paused = False
 
 
 def _shutdown_handler(signum, frame):
@@ -221,6 +225,43 @@ def run_trading_cycle(
         logger.error(f"❌ Koruma mutabakatı başarısız: {e}")
         summary["errors"].append(f"Protection: {e}")
 
+    # 3.3. Bilanço öncesi çıkış.
+    # Girişi engelleyip elde tutmaya devam etmek asimetrikti: aynı gap
+    # riskini açmayı tehlikeli bulup taşımayı kabul ediyorduk. Stop emri
+    # gap'te korumadığı için tek gerçek koruma pozisyonda olmamaktır.
+    if fundamentals is not None and config.get("fundamentals", {}).get("exit_before_earnings", True):
+        for position in list(positions):
+            symbol = position.get("symbol")
+            if not symbol or not position.get("avg_entry_price"):
+                continue
+
+            in_blackout, blackout_reason = fundamentals.earnings_blackout(symbol)
+            if not in_blackout:
+                continue
+
+            days = fundamentals.days_until_earnings(symbol)
+            logger.warning(f"📅 {symbol}: bilançoya {days} gün kaldı — pozisyon kapatılıyor.")
+            try:
+                executor.close_position(symbol)
+                positions = [p for p in positions if p["symbol"] != symbol]
+                risk_mgr.record_trade()
+                risk_mgr.log_decision(
+                    symbol=symbol, signal="SELL", decision="ONAYLANDI",
+                    reason=f"Bilanço öncesi çıkış ({days} gün kaldı)",
+                    qty=position.get("qty", 0), price=float(position.get("current_price") or 0),
+                    result="Pozisyon kapatıldı",
+                )
+                summary["orders"].append({
+                    "symbol": symbol, "side": "SELL",
+                    "qty": position.get("qty", 0),
+                    "price": float(position.get("current_price") or 0),
+                    "order_id": "earnings-exit",
+                })
+                notifier.notify_earnings_exit(symbol, days)
+            except Exception as e:
+                logger.error(f"❌ {symbol} bilanço çıkışı başarısız: {e}")
+                summary["errors"].append(f"Earnings exit {symbol}: {e}")
+
     # 3.5. Piyasa rejimi — düşüş rejiminde yeni long açılmaz.
     # Döngü başına bir kez hesaplanır, tüm sembolleri ilgilendirir.
     regime = {"ok": True, "regime": "DISABLED", "reason": "Rejim filtresi kapalı."}
@@ -371,7 +412,9 @@ def run_trading_cycle(
         if sig["signal"] == "BUY":
             blocked_reason = None
 
-            if not regime["ok"]:
+            if _paused:
+                blocked_reason = "⏸️ Bot duraklatıldı (/devam ile açılır), yeni pozisyon açılmıyor."
+            elif not regime["ok"]:
                 blocked_reason = (
                     f"🔴 Piyasa rejimi olumsuz. {regime['reason']} "
                     f"Düşüş rejiminde yeni long açılmıyor."
@@ -545,6 +588,93 @@ def run_trading_cycle(
     )
 
     return summary
+
+
+def handle_telegram_commands(notifier, executor, risk_mgr, store):
+    """
+    Telegram'dan gelen kontrol komutlarını işler.
+
+    Desteklenen: /durum, /durdur, /devam, /hepsinikapat, /rapor, /yardim
+    """
+    global _paused, _running
+
+    for command in notifier.poll_commands():
+        try:
+            if command in ("durum", "status"):
+                account = executor.get_account()
+                positions = executor.get_positions()
+                lines = [
+                    f"💰 Bakiye: ${float(account['equity']):,.2f}",
+                    f"📉 Günlük P&L: ${risk_mgr.get_status()['daily_pnl']:+,.2f}",
+                    f"📦 Açık pozisyon: {len(positions)}",
+                    f"🎛️ Durum: {'⏸️ DURAKLATILDI' if _paused else '▶️ ÇALIŞIYOR'}",
+                ]
+                for p in positions:
+                    lines.append(
+                        f"   {p['symbol']} {p['qty']} adet → "
+                        f"${float(p.get('unrealized_pl') or 0):+.2f}"
+                    )
+                notifier.notify_command_ack("\n".join(lines))
+
+            elif command in ("durdur", "stop", "pause"):
+                _paused = True
+                notifier.notify_command_ack(
+                    "⏸️ <b>Yeni pozisyon açma durduruldu.</b>\n\n"
+                    "Açık pozisyonların stop/hedef emirleri çalışmaya devam eder. "
+                    "Devam için /devam"
+                )
+
+            elif command in ("devam", "resume", "start"):
+                _paused = False
+                notifier.notify_command_ack("▶️ <b>Devam ediliyor.</b> Yeni pozisyon açılabilir.")
+
+            elif command in ("hepsinikapat", "closeall"):
+                positions = executor.get_positions()
+                if not positions:
+                    notifier.notify_command_ack("📦 Açık pozisyon yok, kapatılacak bir şey yok.")
+                    continue
+                closed = []
+                for p in positions:
+                    try:
+                        executor.close_position(p["symbol"])
+                        closed.append(p["symbol"])
+                        risk_mgr.record_trade()
+                    except Exception as e:
+                        logger.error(f"❌ {p['symbol']} kapatılamadı: {e}")
+                _paused = True
+                notifier.notify_command_ack(
+                    f"🛑 <b>{len(closed)} pozisyon kapatıldı:</b> {', '.join(closed)}\n\n"
+                    f"Bot ayrıca duraklatıldı. Devam için /devam"
+                )
+
+            elif command in ("rapor", "report"):
+                summary = store.performance_summary() if store else {}
+                if not summary.get("trades"):
+                    notifier.notify_command_ack("📊 Henüz tamamlanmış işlem yok.")
+                else:
+                    pf = summary["profit_factor"]
+                    notifier.notify_command_ack(
+                        f"📊 <b>Performans</b>\n\n"
+                        f"İşlem: {summary['trades']}\n"
+                        f"İsabet: %{summary['win_rate']:.0f} "
+                        f"({summary['wins']}/{summary['losses']})\n"
+                        f"Toplam K/Z: ${summary['total_pnl']:+,.2f}\n"
+                        f"Profit factor: {'∞' if pf == float('inf') else f'{pf:.2f}'}"
+                    )
+
+            elif command in ("yardim", "help", "start"):
+                notifier.notify_command_ack(
+                    "<b>Komutlar</b>\n"
+                    "/durum — bakiye, pozisyonlar, bot durumu\n"
+                    "/durdur — yeni pozisyon açmayı durdur\n"
+                    "/devam — devam et\n"
+                    "/hepsinikapat — tüm pozisyonları kapat ve duraklat\n"
+                    "/rapor — gerçekleşen işlem performansı"
+                )
+
+        except Exception as e:
+            logger.error(f"❌ Komut işlenemedi ({command}): {e}")
+            notifier.notify_command_ack(f"❌ '{command}' çalıştırılamadı: {e}")
 
 
 def reconcile_position_protection(executor, positions, notifier) -> list:
@@ -795,8 +925,14 @@ def main():
     # Gün sonu raporunu yalnızca piyasanın bugün açık olduğu günlerde gönder.
     last_open_cycle_date = None
 
+    notifier.drain_pending_updates()
+
     while _running:
         try:
+            # Komutlar döngüden ÖNCE işlenir: /durdur verildiyse bu döngüde
+            # zaten yeni pozisyon açılmasın.
+            handle_telegram_commands(notifier, executor, risk_mgr, store)
+
             summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals, store)
 
             # Telegram döngü özeti

@@ -75,8 +75,48 @@ class OrderExecutor:
         resp.raise_for_status()
         return resp.json()
 
+    def cancel_orders_for_symbol(self, symbol: str) -> int:
+        """
+        Bir sembole ait açık emirleri iptal eder.
+
+        Returns:
+            İptal edilen emir sayısı.
+        """
+        cancelled = 0
+        try:
+            open_orders = self.get_orders(status="open")
+        except Exception as e:
+            logger.warning(f"⚠️ {symbol}: açık emirler alınamadı: {e}")
+            return 0
+
+        for order in open_orders:
+            if order.get("symbol") != symbol:
+                continue
+            try:
+                resp = requests.delete(
+                    f"{self.base_url}/orders/{order['id']}",
+                    headers=self.headers, timeout=10,
+                )
+                # 404/422: emir zaten dolmuş veya iptal olmuş — sorun değil
+                if resp.status_code < 300 or resp.status_code in (404, 422):
+                    cancelled += 1
+            except Exception as e:
+                logger.warning(f"⚠️ {symbol}: emir iptal edilemedi: {e}")
+
+        if cancelled:
+            logger.info(f"🚫 {symbol}: {cancelled} açık emir iptal edildi.")
+        return cancelled
+
     def close_position(self, symbol: str) -> dict:
-        """Belirli bir sembol için pozisyonu kapatır."""
+        """
+        Belirli bir sembol için pozisyonu kapatır.
+
+        Koruma emirleri (OCO stop/take-profit) hisseleri rezerve ettiği için
+        önce onlar iptal edilmeli; aksi halde Alpaca "kullanılabilir adet yok"
+        diyerek 403 döndürüyor ve çıkış sessizce başarısız oluyor.
+        """
+        self.cancel_orders_for_symbol(symbol)
+
         url = f"{self.base_url}/positions/{symbol}"
         resp = requests.delete(url, headers=self.headers, timeout=10)
         resp.raise_for_status()

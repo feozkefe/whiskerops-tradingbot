@@ -35,6 +35,7 @@ class TelegramNotifier:
         self._daily_limit_notified = None
         self._daily_summary_sent = None
         self._market_open_notified = None
+        self._update_offset = None
 
         if self.enabled and self.token:
             self.api_url = self.BASE_URL.format(token=self.token)
@@ -55,6 +56,73 @@ class TelegramNotifier:
 
     def is_enabled(self) -> bool:
         return bool(self.enabled and self.token and self.chat_id)
+
+    def drain_pending_updates(self):
+        """
+        Başlangıçta bekleyen mesajları tüketir.
+
+        Bot kapalıyken gönderilmiş eski komutların açılışta hepsinin birden
+        çalışmasını engeller — "/hepsinikapat" gibi bir komutun günler sonra
+        aniden işlemesi istenmez.
+        """
+        if not self.is_enabled():
+            return
+        try:
+            resp = requests.get(f"{self.api_url}/getUpdates", timeout=10)
+            result = resp.json().get("result") or []
+            if result:
+                self._update_offset = result[-1]["update_id"] + 1
+                logger.info(f"📥 {len(result)} bekleyen Telegram mesajı atlandı.")
+        except Exception as e:
+            logger.warning(f"⚠️ Bekleyen mesajlar temizlenemedi: {e}")
+
+    def poll_commands(self) -> list:
+        """
+        Telegram'dan yeni komutları çeker.
+
+        Ayrı bir dinleyici süreç yerine her döngüde bir kez yoklanır:
+        döngü aralığı kadar gecikme olur ama tek süreç, tek hata noktası.
+
+        Returns:
+            Komut adları listesi (baştaki '/' olmadan, küçük harf).
+        """
+        if not self.is_enabled():
+            return []
+
+        params = {"timeout": 0}
+        if self._update_offset:
+            params["offset"] = self._update_offset
+
+        try:
+            resp = requests.get(f"{self.api_url}/getUpdates", params=params, timeout=10)
+            data = resp.json()
+        except Exception as e:
+            logger.warning(f"⚠️ Telegram komutları alınamadı: {e}")
+            return []
+
+        if not data.get("ok"):
+            return []
+
+        commands = []
+        for update in data.get("result", []):
+            self._update_offset = update["update_id"] + 1
+            message = update.get("message") or {}
+
+            # Sadece yetkili sohbetten gelen komutlar işlenir.
+            if str(message.get("chat", {}).get("id")) != str(self.chat_id):
+                continue
+
+            text = (message.get("text") or "").strip()
+            if text.startswith("/"):
+                commands.append(text.split()[0].lstrip("/").lower())
+
+        if commands:
+            logger.info(f"📥 Telegram komutu alındı: {', '.join(commands)}")
+        return commands
+
+    def notify_command_ack(self, text: str):
+        """Komut sonucunu bildirir."""
+        self._send(f"🎛️ <b>KOMUT</b>\n\n{text}")
 
     def _auto_detect_chat_id(self):
         """Son gelen mesajdan chat_id'yi otomatik algılar."""
@@ -209,6 +277,16 @@ class TelegramNotifier:
                 f"   Güven: {confidence:.0%}\n"
                 f"   📝 {reasoning[:200]}"
             )
+
+    def notify_earnings_exit(self, symbol: str, days: int):
+        """Bilanço öncesi pozisyon kapatıldığında bildirim."""
+        self._send(
+            f"📅 <b>BİLANÇO ÖNCESİ ÇIKIŞ</b>\n\n"
+            f"📌 <b>{symbol}</b> pozisyonu kapatıldı.\n"
+            f"   Bilançoya {days} gün kaldı.\n\n"
+            f"<i>Bilanço gap'inde stop-loss koruma sağlamaz — "
+            f"tek gerçek koruma pozisyonda olmamak.</i>"
+        )
 
     def notify_protection_repaired(self, symbols: list):
         """Korumasız kalmış pozisyonlara yeniden stop/TP yazıldığında bildirim."""

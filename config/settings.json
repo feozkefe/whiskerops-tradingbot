@@ -76,6 +76,7 @@
     "fundamentals": {
         "enabled": true,
         "earnings_blackout_days": 3,
+        "exit_before_earnings": true,
         "calendar_lookahead_days": 21,
         "metrics_cache_hours": 12
     },
