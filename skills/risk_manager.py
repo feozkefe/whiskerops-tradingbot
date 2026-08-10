@@ -303,5 +303,7 @@ class RiskManager:
             "trades_today": self._trades_today,
             "daily_locked": self._daily_locked,
             "daily_loss_limit_pct": self.daily_loss_limit_pct * 100,
-            "max_risk_per_trade_pct": self.max_risk_pct * 100,
+            "risk_per_trade_pct": self.risk_per_trade_pct * 100,
+            "max_position_pct": self.max_position_pct * 100,
+            "stop_loss_pct": self.stop_loss_pct * 100,
         }
