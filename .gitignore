@@ -24,3 +24,6 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# SQLite kayit veritabani (yerel veri, versiyonlanmaz)
+logs/*.db

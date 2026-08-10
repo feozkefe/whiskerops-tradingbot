@@ -236,6 +236,46 @@ class OrderExecutor:
         resp.raise_for_status()
         return resp.json()
 
+    def get_fill_activities(self, after: str = None, page_size: int = 100) -> list:
+        """
+        Gerçekleşen dolum kayıtlarını döndürür (kısmi dolumlar dahil).
+
+        Bu uç nokta gerçekleşen K/Z için otoriter kaynaktır: emir kaydı
+        "ne istediğimizi", dolum kaydı "gerçekte ne olduğunu" söyler.
+
+        Args:
+            after: Bu ISO zaman damgasından sonrası (dahil değil)
+            page_size: Sayfa başına kayıt
+        """
+        url = f"{self.base_url}/account/activities/FILL"
+        params = {"page_size": page_size, "direction": "asc"}
+        if after:
+            params["after"] = after
+
+        collected = []
+        while True:
+            resp = requests.get(url, headers=self.headers, params=params, timeout=15)
+            resp.raise_for_status()
+            page = resp.json()
+            if not page:
+                break
+            collected.extend(page)
+            if len(page) < page_size:
+                break
+            # Sayfalama: son kaydın id'sinden devam et
+            params["page_token"] = page[-1]["id"]
+
+        return collected
+
+    def get_order(self, order_id: str) -> dict | None:
+        """Tek bir emri id ile getirir. Bulunamazsa None."""
+        url = f"{self.base_url}/orders/{order_id}"
+        resp = requests.get(url, headers=self.headers, params={"nested": "true"}, timeout=10)
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
     def cancel_all_orders(self) -> list:
         """Tüm açık emirleri iptal eder."""
         url = f"{self.base_url}/orders"

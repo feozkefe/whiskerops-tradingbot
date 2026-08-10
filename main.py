@@ -41,6 +41,7 @@ from skills.sentiment import SentimentAnalyzer
 from skills.agents import AgentOrchestrator
 from skills.notifier import TelegramNotifier
 from skills.fundamentals import FundamentalsProvider
+from skills.store import TradeStore
 
 # ─── Logging Ayarları ──────────────────────────────────────────────────
 
@@ -152,6 +153,7 @@ def run_trading_cycle(
     notifier: TelegramNotifier,
     config: dict,
     fundamentals: FundamentalsProvider = None,
+    store: TradeStore = None,
 ) -> dict:
     """
     Tek bir trading döngüsü çalıştırır.
@@ -494,6 +496,41 @@ def run_trading_cycle(
             )
             summary["errors"].append(error_msg)
 
+    # 7.5. Kararları ve gerçekleşen dolumları kalıcı kayda geç.
+    # Tek noktadan yazıyoruz: döngü içindeki her çıkış yoluna ayrı çağrı
+    # koymak yerine özetten mutabakat yapıyoruz, böylece hiçbir sembol
+    # kayıt dışı kalmıyor.
+    if store is not None:
+        try:
+            cycle_id = cycle_start.isoformat()
+            ordered = {o["symbol"]: o for o in summary["orders"]}
+            skipped = {s["symbol"]: s for s in summary["skipped"]}
+
+            for sig in summary["signals"]:
+                symbol = sig.get("symbol")
+                if symbol in ordered:
+                    action = "ONAYLANDI"
+                    reason = f"Emir gönderildi: {ordered[symbol]['side']}"
+                    qty = ordered[symbol].get("qty") or 0
+                elif symbol in skipped:
+                    action = "ATLANDI"
+                    reason = skipped[symbol].get("reason", "")
+                    qty = 0
+                else:
+                    action = "HATA"
+                    reason = sig.get("reason", "")
+                    qty = 0
+
+                store.record_decision(
+                    cycle_id, sig, action, reason, qty, regime.get("regime")
+                )
+
+            sync_result = store.sync(executor)
+            summary["store"] = sync_result
+        except Exception as e:
+            logger.error(f"❌ Kayıt katmanı hatası: {e}")
+            summary["errors"].append(f"Store: {e}")
+
     # 7. Döngü özeti
     duration = (datetime.now() - cycle_start).total_seconds()
     summary["status"] = "COMPLETED"
@@ -631,6 +668,50 @@ def show_status(executor: OrderExecutor, risk_mgr: RiskManager):
     print("\n" + "=" * 60 + "\n")
 
 
+def show_report(store: TradeStore, executor: OrderExecutor):
+    """Gerçekleşen işlemler üzerinden performans raporu yazdırır."""
+    print("\n" + "=" * 64)
+    print("  📊 PERFORMANS RAPORU — gerçekleşen işlemler")
+    print("=" * 64)
+
+    try:
+        store.sync(executor)
+    except Exception as e:
+        print(f"  ⚠️ Alpaca senkronizasyonu başarısız, mevcut kayıtla devam: {e}")
+
+    p = store.performance_summary()
+    if not p.get("trades"):
+        print("\n  Henüz tamamlanmış işlem yok.")
+        print("  (Pozisyon kapandıkça burası dolacak.)\n")
+        return
+
+    pf = p["profit_factor"]
+    pf_text = "∞" if pf == float("inf") else f"{pf:.2f}"
+
+    print(f"\n  İşlem sayısı      : {p['trades']}")
+    print(f"  Kazanan / Kaybeden: {p['wins']} / {p['losses']}  (isabet %{p['win_rate']:.0f})")
+    print(f"  Toplam K/Z        : ${p['total_pnl']:+,.2f}")
+    print(f"  Ortalama kazanç   : ${p['avg_win']:+,.2f}")
+    print(f"  Ortalama kayıp    : ${p['avg_loss']:+,.2f}")
+    print(f"  Profit factor     : {pf_text}")
+    print(f"  En iyi / En kötü  : ${p['best']:+,.2f} / ${p['worst']:+,.2f}")
+    print(f"  Ort. tutma süresi : {p['avg_holding_hours']:.1f} saat")
+
+    print("\n  Çıkış sebeplerine göre:")
+    for reason, data in sorted(p["by_exit_reason"].items()):
+        print(f"     {reason:<16} {data['n']:>3} işlem   ${data['pnl']:+,.2f}")
+
+    comparison = store.agent_comparison()
+    if comparison:
+        print("\n  Ajan katmanının etkisi (teknik sinyal → nihai karar):")
+        for key, count in sorted(comparison.items()):
+            print(f"     {key:<34} {count}")
+        print("\n  <i>Not: anlamlı A/B için ajanlar kapalı bir dönem de gerekir.</i>"
+              .replace("<i>", "").replace("</i>", ""))
+
+    print()
+
+
 # ─── Ana Giriş Noktası ────────────────────────────────────────────────
 
 def main():
@@ -646,6 +727,8 @@ def main():
     )
     parser.add_argument("--once", action="store_true", help="Tek döngü çalıştır ve çık")
     parser.add_argument("--status", action="store_true", help="Hesap durumunu göster")
+    parser.add_argument("--report", action="store_true",
+                        help="Gerçekleşen işlemlerin performans raporunu göster")
     args = parser.parse_args()
 
     # Banner
@@ -670,6 +753,7 @@ def main():
     fundamentals = FundamentalsProvider(config)
     agent_orchestrator = AgentOrchestrator(config, fundamentals=fundamentals)
     notifier = TelegramNotifier(config)
+    store = TradeStore(config)
 
     if fundamentals.is_enabled():
         count = fundamentals.refresh_earnings_calendar()
@@ -687,6 +771,11 @@ def main():
 
     logger.info("🚀 Bot başlatılıyor...")
 
+    # Rapor modu
+    if args.report:
+        show_report(store, executor)
+        return
+
     # Status modu
     if args.status:
         show_status(executor, risk_mgr)
@@ -695,7 +784,7 @@ def main():
     # Tek seferlik mod
     if args.once:
         logger.info("🔂 Tek seferlik mod — bir döngü çalıştırılacak")
-        summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals)
+        summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals, store)
         print(f"\n📋 Döngü Özeti: {json.dumps(summary, indent=2, default=str)}")
         return
 
@@ -708,7 +797,7 @@ def main():
 
     while _running:
         try:
-            summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals)
+            summary = run_trading_cycle(market_data, executor, risk_mgr, sentiment_analyzer, agent_orchestrator, notifier, config, fundamentals, store)
 
             # Telegram döngü özeti
             notifier.notify_cycle_summary(summary)
