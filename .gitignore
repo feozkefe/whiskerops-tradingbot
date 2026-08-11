@@ -27,3 +27,7 @@ Thumbs.db
 
 # SQLite kayit veritabani (yerel veri, versiyonlanmaz)
 logs/*.db
+
+# Runtime loglari — her calistirmada buyur, versiyonlanmaz.
+# logs/trading_journal.md ise takip edilir: kararlarin gerekcesi orada durur.
+logs/*.log
